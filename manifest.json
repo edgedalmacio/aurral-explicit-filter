@@ -1,0 +1,30 @@
+{
+  "id": "explicit-filter",
+  "name": "Explicit Filter",
+  "version": "0.1.0",
+  "api": 2,
+  "requires": ["pages"],
+  "description": "Finds explicit songs by their label and lyrics, lists the ones you already have, and can cancel new downloads.",
+  "uses": ["Explicit labels from Deezer", "Lyrics through Aurral, which uses LRCLIB", "Explicit labels and lyrics saved in your music files", "Cancels downloads when you turn that on", "Removes songs you choose from your Library"],
+  "settings": [
+    { "key": "blockDownloads", "label": "Block explicit downloads", "type": "boolean", "default": false, "help": "Default: off, which only reports what it would block. On: cancels them, and removes a new song if its download finished first." },
+    { "key": "strongLimit", "label": "Strong swear words", "type": "number", "default": 6, "min": 1, "step": 1, "placeholder": "6", "help": "Default: 6. Songs with this many or more are explicit." },
+    { "key": "themeLimit", "label": "Sexual or drug words", "type": "number", "default": 4, "min": 1, "step": 1, "placeholder": "4", "help": "Default: 4. Only counts for songs that also have an explicit label, because many harmless songs use these words." },
+    { "key": "slurLimit", "label": "Slurs", "type": "number", "default": 2, "min": 1, "step": 1, "placeholder": "2", "help": "Default: 2. Songs with this many or more are explicit." },
+    { "key": "recycleFolder", "label": "Recycle folder", "type": "folder", "help": "Default: empty, which deletes removed songs for good. Choose your NAS's recycle bin, such as #recycle, or an existing folder outside your music library." },
+    { "key": "recycleDays", "label": "Days to keep recycled songs", "type": "number", "min": 0, "default": 30, "placeholder": "30", "help": "Default: 30. After that they are deleted for good. 0 keeps them until you delete them." }
+  ],
+  "test": true,
+  "pages": { "home": { "title": "Explicit Filter", "page": "home", "description": "For admins" } },
+  "actions": [
+    { "id": "check", "label": "Check now", "target": "page", "admin": true, "background": true },
+    { "id": "remove", "label": "Remove", "target": "page", "admin": true, "confirm": { "title": "Remove this song?", "message": "It moves to your recycle folder, or is deleted for good if you haven't set one. It also goes on the block list.", "label": "Remove", "destructive": true } },
+    { "id": "removeBlocked", "label": "Remove all on block list", "target": "page", "admin": true, "background": true, "confirm": { "title": "Remove every song on the block list?", "message": "They move to your recycle folder, or are deleted for good if you haven't set one.", "label": "Remove all", "destructive": true } },
+    { "id": "allow", "label": "Always allow", "target": "page", "admin": true },
+    { "id": "block", "label": "Block", "target": "page", "admin": true },
+    { "id": "forget", "label": "Take off list", "target": "page", "admin": true }
+  ],
+  "events": ["download.queued", "download.finished"],
+  "schedule": "15m",
+  "apiAccess": true
+}
