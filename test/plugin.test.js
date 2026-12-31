@@ -7,7 +7,7 @@ import { afterEach, beforeEach, test } from "node:test";
 
 process.env.EXPLICIT_FILTER_GAP = "0";
 const EXPLICIT = Array(6).fill("fuck").join(" ");
-let root, library, dataFolder, bin, server, origin, plugin, tracks, labels, lyrics, jobs, cancelled, broken, cancelAnswer, asked, refused;
+let root, library, dataFolder, bin, server, origin, plugin, tracks, labels, lyrics, jobs, cancelled, broken, cancelAnswer, asked, refused, busy;
 
 const flac = (tags) => {
   const parts = Object.entries(tags).map(([key, value]) => { const text = Buffer.from(`${key}=${value}`); const size = Buffer.alloc(4); size.writeUInt32LE(text.length); return Buffer.concat([size, text]); });
@@ -47,13 +47,14 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "explicit-"));
   library = path.join(root, "music"); dataFolder = path.join(root, "data"); bin = path.join(library, "#recycle");
   await mkdir(bin, { recursive: true }); await mkdir(dataFolder);
-  tracks = []; labels = {}; lyrics = {}; jobs = []; cancelled = []; broken = null; cancelAnswer = 200; asked = []; refused = null;
+  tracks = []; labels = {}; lyrics = {}; jobs = []; cancelled = []; broken = null; cancelAnswer = 200; asked = []; refused = null; busy = 0;
   server = http.createServer(async (req, res) => {
     let body = ""; for await (const chunk of req) body += chunk;
     const url = new URL(req.url, "http://x");
     const send = (code, value) => res.writeHead(code).end(JSON.stringify(value));
     asked.push(url.pathname);
     if (broken && url.pathname.startsWith(broken)) return send(500, {});
+    if (busy > 0 && url.pathname.startsWith("/lrclib")) { busy -= 1; return send(429, {}); }
     if (refused && url.search.includes(refused)) return send(403, {});
     if (url.pathname === "/deezer/search") {
       const [, artist, title] = url.searchParams.get("q").match(/artist:"(.*)" track:"(.*)"/);
@@ -241,6 +242,13 @@ test("one song that never works doesn't keep the check going", async () => {
   refused = "Broken";
   await check({});
   assert.deepEqual(await found(), { Fine: "explicit" });
+  assert.deepEqual([(await state()).last.left, (await state()).last.problem], [0, null]);
+});
+test("waits when LRCLIB asks for a pause, and then finds every song", async () => {
+  for (const title of ["One", "Two", "Three"]) await song(title, "A", { label: true, words: EXPLICIT });
+  busy = 20;
+  await check({});
+  assert.deepEqual(await found(), { One: "explicit", Two: "explicit", Three: "explicit" });
   assert.deepEqual([(await state()).last.left, (await state()).last.problem], [0, null]);
 });
 test("a slowed version uses the song's lyrics, and an instrumental is fine", async () => {

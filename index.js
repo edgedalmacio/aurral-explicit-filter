@@ -3,7 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { artistKey, DAY, mainArtist, number, plural, sleep, songKey } from "./lib/common.js";
 import { removeLeftoverFolder } from "./lib/folders.js";
-import { aurral, DEEZER_GAP, deezerLabel, findLyrics } from "./lib/lookup.js";
+import { aurral, BusyError, DEEZER_GAP, deezerLabel, findLyrics } from "./lib/lookup.js";
 import { buildPage } from "./lib/page.js";
 import { dropUnneededCopies, emptyRecycleFolder, openRecycleFolder, recycleCopy } from "./lib/recycle.js";
 import { changeState, onlyCheck, readJson, readState, saveSongs, writeJson } from "./lib/store.js";
@@ -266,6 +266,7 @@ async function lookUpAll(items, workers, stopAt, lookUp, save) {
         failures = 0;
         if ((done += 1) % 500 === 0) await save();
       } catch (error) {
+        if (error instanceof BusyError) { waiting.unshift(entry); continue; }
         failures += 1;
         // One song that never works must not keep the whole check going. The next daily check tries it again.
         if ((entry.tries += 1) < 3) waiting.push(entry);
