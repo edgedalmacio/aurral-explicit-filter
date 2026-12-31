@@ -3,10 +3,10 @@ import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { artistKey, DAY, mainArtist, number, plural, sleep, songKey } from "./lib/common.js";
 import { removeLeftoverFolder } from "./lib/folders.js";
-import { aurral, deezerLabel, findLyrics } from "./lib/lookup.js";
+import { aurral, DEEZER_GAP, deezerLabel, findLyrics } from "./lib/lookup.js";
 import { buildPage } from "./lib/page.js";
 import { dropUnneededCopies, emptyRecycleFolder, openRecycleFolder, recycleCopy } from "./lib/recycle.js";
-import { changeState, readJson, readState, saveSongs, writeJson } from "./lib/store.js";
+import { changeState, onlyCheck, readJson, readState, saveSongs, writeJson } from "./lib/store.js";
 import { readTags, songFiles } from "./lib/tags.js";
 import { countWords, judge } from "./lib/words.js";
 
@@ -53,13 +53,13 @@ async function lookUpLabel(songs, { title, artist }, now) {
   return song.label.value;
 }
 
-async function lookUpWords(songs, api, { title, artist, album }, now) {
+async function lookUpWords(songs, { title, artist }, now) {
   const song = (songs[songKey(title, artist)] ??= {});
-  if (due(song.words, now)) {
-    const lyrics = await findLyrics(api, title, artist, album);
-    song.words = { value: lyrics && countWords(lyrics), at: now };
+  if (due(song.lyrics, now)) {
+    const lyrics = await findLyrics(title, artist);
+    song.lyrics = { value: lyrics === null ? null : countWords(lyrics), at: now };
   }
-  return song.words.value;
+  return song.lyrics.value;
 }
 
 // ---------- The Library ----------
@@ -115,13 +115,13 @@ async function removeFile({ settings, libraryFolder, api }, song, now = Date.now
 
 // ---------- New downloads ----------
 
-async function decide({ settings, dataFolder, api }, track, now) {
+async function decide({ settings, dataFolder }, track, now) {
   const own = listed(await readState(dataFolder), track.title, track.artist);
   if (own) return own;
   const limits = readLimits(settings);
   const songs = await lookups(dataFolder);
   const label = await lookUpLabel(songs, track, now);
-  const words = await lookUpWords(songs, api, track, now);
+  const words = await lookUpWords(songs, track, now);
   return judge({ label, words }, limits);
 }
 
@@ -219,7 +219,7 @@ async function checkWaiting(input, stopAt) {
 /** Waiting downloads every time. The whole Library once a day, or until a long first check is done. */
 async function scheduled(input) {
   const { checkedAt, last } = await readState(input.dataFolder);
-  if (!checkedAt || last?.left || Date.now() - checkedAt >= DAY - 60_000) return check(input, SCHEDULED_BUDGET);
+  if (!checkedAt || last?.left || Date.now() - checkedAt >= DAY - 60_000) return void (await check(input, SCHEDULED_BUDGET));
   if (!input.api) throw new Error("Turn on Admin access for this plugin");
   const waiting = await checkWaiting(input, Date.now() + SCHEDULED_BUDGET);
   await changeState(input.dataFolder, (state) => { if (state.last) state.last.waiting = waiting; });
@@ -254,22 +254,24 @@ async function readFiles(dataFolder, libraryFolder) {
 
 /** Runs lookups until they are done, time is up, or the service keeps failing. Returns how many are left. */
 async function lookUpAll(items, workers, stopAt, lookUp, save) {
-  const waiting = [...items];
-  let failures = 0;
+  const waiting = items.map((item) => ({ item, tries: 0 }));
+  let failures = 0; // in a row, so the service itself is down
   let done = 0;
   let problem = null;
   const worker = async () => {
     while (waiting.length && Date.now() < stopAt && failures < MAX_FAILURES) {
-      const item = waiting.shift();
+      const entry = waiting.shift();
       try {
-        await lookUp(item);
+        await lookUp(entry.item);
         failures = 0;
         if ((done += 1) % 500 === 0) await save();
       } catch (error) {
-        waiting.push(item);
         failures += 1;
+        // One song that never works must not keep the whole check going. The next daily check tries it again.
+        if ((entry.tries += 1) < 3) waiting.push(entry);
+        else console.warn(`Skipped ${entry.item.artist} - ${entry.item.title}: ${error.message}`);
         problem = error.message;
-        await sleep(2000);
+        await sleep(DEEZER_GAP * 10);
       }
     }
   };
@@ -279,16 +281,7 @@ async function lookUpAll(items, workers, stopAt, lookUp, save) {
 
 const idOf = (file) => createHash("sha256").update(file).digest("hex").slice(0, 16);
 
-let running = null;
-async function check(input, budget) {
-  if (running) throw new Error("A check is already running");
-  running = runCheck(input, budget);
-  try {
-    return await running;
-  } finally {
-    running = null;
-  }
-}
+const check = (input, budget) => onlyCheck(input.dataFolder, () => runCheck(input, budget));
 
 async function runCheck(input, budget) {
   const { settings, dataFolder, api } = input;
@@ -315,13 +308,16 @@ async function runCheck(input, budget) {
     track.words ||= Boolean(file.words);
     tracks.set(key, track);
   }
+  const lookUpLyrics = (until) =>
+    lookUpAll(
+      [...tracks].filter(([key, track]) => (track.label || songs[key]?.label?.value) && !track.words && due(songs[key]?.lyrics, now)).map(([, track]) => track),
+      4, until, (track) => lookUpWords(songs, track, now), save,
+    );
+  // Songs labelled in their files first, so the list is useful before Deezer has answered for the rest.
+  await lookUpLyrics(stopAt);
   const needLabel = [...tracks].filter(([key, track]) => !track.label && due(songs[key]?.label, now)).map(([, track]) => track);
   const labels = await lookUpAll(needLabel, 4, stopAt, (track) => lookUpLabel(songs, track, now), save);
-  const needWords = [...tracks]
-    .filter(([key, track]) => (track.label || songs[key]?.label?.value) && !track.words && due(songs[key]?.words, now))
-    .map(([, track]) => track);
-  // Lyrics are few, so they get a little extra time after a long first check.
-  const lyrics = await lookUpAll(needWords, 4, stopAt + 60_000, (track) => lookUpWords(songs, api, track, now), save);
+  const lyrics = await lookUpLyrics(stopAt + 60_000);
   await save();
   if (recycle)
     await emptyRecycleFolder(recycle, now).catch((error) => console.warn(`Couldn't empty the recycle folder (${error.code ?? error.name})`));
@@ -333,7 +329,10 @@ async function runCheck(input, budget) {
       const looked = songs[songKey(title, artist)];
       const marked = label || looked?.label?.value === true;
       if (marked) labelled += 1;
-      const result = listed(state, title, artist) ?? judge({ label: marked, words: words ?? looked?.words?.value ?? null }, limits);
+      const own = listed(state, title, artist);
+      // Not looked up yet is not the same as "no lyrics found".
+      if (!own && marked && !words && !looked?.lyrics) continue;
+      const result = own ?? judge({ label: marked, words: words ?? looked?.lyrics?.value ?? null }, limits);
       // The path as Aurral knows it, which can go through a link.
       const place = path.join(input.libraryFolder, path.relative(libraryFolder, file));
       if (result.verdict !== "fine") state.found.push({ id: idOf(place), path: place, title, artist, album, size, verdict: result.verdict, reason: result.reason });
@@ -398,7 +397,10 @@ export default {
     return buildPage(page, await readState(dataFolder), settings, listed);
   },
   actions: {
-    check: async (input) => ({ ...(await check(input, ACTION_BUDGET)), refresh: "page" }),
+    async check(input) {
+      const result = await check(input, ACTION_BUDGET);
+      return { message: result?.message ?? "A check is already running", refresh: "page" };
+    },
     async remove(input) {
       const song = (await readState(input.dataFolder)).found.find((entry) => entry.id === input.payload?.id);
       if (!song) throw new Error("That song isn't on the list any more");

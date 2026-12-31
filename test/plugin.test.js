@@ -7,7 +7,7 @@ import { afterEach, beforeEach, test } from "node:test";
 
 process.env.EXPLICIT_FILTER_GAP = "0";
 const EXPLICIT = Array(6).fill("fuck").join(" ");
-let root, library, dataFolder, bin, server, origin, plugin, tracks, labels, lyrics, jobs, cancelled, broken, cancelAnswer, asked;
+let root, library, dataFolder, bin, server, origin, plugin, tracks, labels, lyrics, jobs, cancelled, broken, cancelAnswer, asked, refused;
 
 const flac = (tags) => {
   const parts = Object.entries(tags).map(([key, value]) => { const text = Buffer.from(`${key}=${value}`); const size = Buffer.alloc(4); size.writeUInt32LE(text.length); return Buffer.concat([size, text]); });
@@ -47,18 +47,19 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "explicit-"));
   library = path.join(root, "music"); dataFolder = path.join(root, "data"); bin = path.join(library, "#recycle");
   await mkdir(bin, { recursive: true }); await mkdir(dataFolder);
-  tracks = []; labels = {}; lyrics = {}; jobs = []; cancelled = []; broken = null; cancelAnswer = 200; asked = [];
+  tracks = []; labels = {}; lyrics = {}; jobs = []; cancelled = []; broken = null; cancelAnswer = 200; asked = []; refused = null;
   server = http.createServer(async (req, res) => {
     let body = ""; for await (const chunk of req) body += chunk;
     const url = new URL(req.url, "http://x");
     const send = (code, value) => res.writeHead(code).end(JSON.stringify(value));
     asked.push(url.pathname);
     if (broken && url.pathname.startsWith(broken)) return send(500, {});
+    if (refused && url.search.includes(refused)) return send(403, {});
     if (url.pathname === "/deezer/search") {
       const [, artist, title] = url.searchParams.get("q").match(/artist:"(.*)" track:"(.*)"/);
       return send(200, { data: labels[title] === undefined ? [] : [{ title, artist: { name: artist }, explicit_lyrics: labels[title] }] });
     }
-    if (url.pathname === "/api/lyrics") { const words = lyrics[url.searchParams.get("title")]; return send(200, { lyrics: words ? { lines: words.split("\n").map((value) => ({ value })) } : null }); }
+    if (url.pathname === "/lrclib/api/search") { const title = url.searchParams.get("track_name"); const words = lyrics[title]; return send(200, words === undefined ? [] : [{ trackName: title, artistName: url.searchParams.get("artist_name"), instrumental: !words, plainLyrics: words || null }]); }
     if (url.pathname === "/api/library/tracks/queue") { const { query } = JSON.parse(body); return send(200, { tracks: tracks.filter((track) => track.title.includes(query)), hasMore: false }); }
     if (url.pathname === "/api/playlists/jobs") return send(200, jobs);
     if (url.pathname.endsWith("/cancel")) { cancelled.push(url.pathname.split("/")[4]); return send(cancelAnswer, {}); }
@@ -71,6 +72,7 @@ beforeEach(async () => {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   origin = `http://127.0.0.1:${server.address().port}`;
   process.env.EXPLICIT_FILTER_DEEZER = `${origin}/deezer`;
+  process.env.EXPLICIT_FILTER_LRCLIB = `${origin}/lrclib`;
   plugin ??= (await import("../index.js")).default;
 });
 afterEach(async () => { server.closeAllConnections(); await new Promise((done) => server.close(done)); await rm(root, { recursive: true, force: true }); });
@@ -224,9 +226,44 @@ test("two processes can change the lists at once", async () => {
   await Promise.all(["x", "y"].map((name) => new Promise((done, fail) => execFile(process.execPath, ["--input-type=module", "-e", code, dataFolder, name], (error) => (error ? fail(error) : done())))));
   assert.equal(Object.keys((await state()).blockArtists).length, 30);
 });
+test("songs not looked up yet are counted, not listed as having no lyrics", async () => {
+  for (const title of ["Later", "Later 2", "Later 3"]) await song(title, "A", { label: true, words: EXPLICIT });
+  await writeFile(path.join(dataFolder, "songs.json"), JSON.stringify(Object.fromEntries(["later", "later2", "later3"].map((key) => [`a|${key}`, { label: { value: true, at: Date.now() } }]))));
+  broken = "/lrclib";
+  await check({});
+  assert.deepEqual(await found(), {});
+  assert.equal((await state()).last.left > 0, true);
+  assert.match((await state()).last.problem, /500/);
+});
+test("one song that never works doesn't keep the check going", async () => {
+  await song("Fine", "A", { label: true, words: EXPLICIT });
+  await song("Broken", "A", { label: true, words: EXPLICIT });
+  refused = "Broken";
+  await check({});
+  assert.deepEqual(await found(), { Fine: "explicit" });
+  assert.deepEqual([(await state()).last.left, (await state()).last.problem], [0, null]);
+});
+test("a slowed version uses the song's lyrics, and an instrumental is fine", async () => {
+  await song("Bad (Slowed + Reverb)", "A", { label: true });
+  await song("Beat", "A", { label: true, words: "" });
+  lyrics.Bad = EXPLICIT;
+  await check({});
+  assert.deepEqual(await found(), { "Bad (Slowed + Reverb)": "explicit" });
+});
+test("only one check runs at a time, and a lock left behind doesn't block the next", async () => {
+  const { utimes } = await import("node:fs/promises");
+  const lock = path.join(dataFolder, "check.lock");
+  await mkdir(lock);
+  assert.match((await check({})).message, /already running/);
+  await plugin.scheduled(input());
+  assert.equal(await exists(path.join(dataFolder, "state.json")), false);
+  await utimes(lock, 0, 0);
+  assert.match((await check({})).message, /0 songs checked/);
+  assert.equal(await exists(lock), false);
+});
 test("a service that is down never cancels a download or breaks the plugin", async () => {
   labels.Bad = true; lyrics.Bad = EXPLICIT;
-  for (const route of ["/deezer", "/api/lyrics", "/api/library", "/api/playlists"]) {
+  for (const route of ["/deezer", "/lrclib", "/api/library", "/api/playlists"]) {
     broken = route;
     await queued(`Bad`, `Artist ${route}`, { blockDownloads: true });
   }
@@ -237,7 +274,7 @@ test("doesn't look songs up twice", async () => {
   await plugin.actions.check(input());
   asked = [];
   await plugin.actions.check(input());
-  assert.deepEqual(asked.filter((route) => /deezer|lyrics/.test(route)), []);
+  assert.deepEqual(asked.filter((route) => /deezer|lrclib/.test(route)), []);
   assert.deepEqual(await found(), { Graphic: "explicit" });
 });
 test("pages fit Aurral's limits, and only admins see songs", async () => {
