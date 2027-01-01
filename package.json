@@ -1,1 +1,1 @@
-{ "name": "aurral-explicit-filter", "version": "0.1.3", "private": true, "type": "module", "license": "MIT", "scripts": { "test": "node --test" } }
+{ "name": "aurral-explicit-filter", "version": "0.1.4", "private": true, "type": "module", "license": "MIT", "scripts": { "test": "node --test" } }

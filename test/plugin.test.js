@@ -62,7 +62,7 @@ beforeEach(async () => {
       return send(200, { data: labels[title] === undefined ? [] : [{ title, artist: { name: artist }, explicit_lyrics: labels[title] }] });
     }
     if (url.pathname === "/lrclib/api/search") { const title = url.searchParams.get("track_name"); const words = lyrics[title]; return send(200, words === undefined ? [] : [{ trackName: title, artistName: url.searchParams.get("artist_name"), instrumental: !words, plainLyrics: words || null }]); }
-    if (url.pathname === "/api/library/tracks/queue") { const { query } = JSON.parse(body); return send(200, { tracks: tracks.filter((track) => track.title.includes(query)), hasMore: false }); }
+    if (url.pathname === "/api/library/tracks/queue") { const { query } = JSON.parse(body); return send(200, { tracks: tracks.filter((track) => query.split(" ").every((word) => `${track.title} ${track.artist}`.includes(word))), hasMore: false }); }
     if (url.pathname === "/api/playlists/jobs") return send(200, jobs);
     if (url.pathname.endsWith("/cancel")) { cancelled.push(url.pathname.split("/")[4]); return send(cancelAnswer, {}); }
     const track = tracks.find((entry) => String(entry.libraryTrackId) === url.pathname.split("/")[4]);
@@ -218,6 +218,20 @@ test("Remove all shows how far it is, and runs once at a time", async () => {
   assert.match(second.message, /^Already removing/);
   assert.equal((await page()).header.detail, undefined);
   assert.equal((await plugin.actions.refresh(input())).message, "Nothing is being removed");
+});
+test("finds songs with guests, which Aurral lists under every artist", async () => {
+  const file = await song("Duet", "Tyler, The Creator", { label: true, words: EXPLICIT });
+  tracks.at(-1).artist = "Tyler, The Creator, Guest One, Guest Two";
+  await queued("Duet", "Tyler, The Creator", { blockDownloads: true });
+  assert.deepEqual(cancelled, [], "a song you already have is never cancelled");
+  await queued("Duet", "Tyler", { blockDownloads: true }, "j2");
+  await song("Solo", "Tylerson", { label: true, words: EXPLICIT });
+  await queued("Solo", "Tyler", { blockDownloads: true }, "other");
+  assert.deepEqual(cancelled, ["other"], "a longer name is another artist");
+  await check();
+  const { id } = (await state()).found.find((entry) => entry.title === "Duet");
+  await plugin.actions.remove(input({ recycleFolder: bin }, { payload: { id } }));
+  assert.equal(await exists(file), false);
 });
 test("says what was found in songs on the block list, labelled or not", async () => {
   await song("Loud", "A", { label: true, words: "fuck fuck sex" });

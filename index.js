@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import { artistKey, DAY, mainArtist, number, plural, sleep, songKey } from "./lib/common.js";
+import { artistKey, baseTitle, DAY, mainArtist, norm, number, plural, sameArtist, sleep, songKey } from "./lib/common.js";
 import { removeLeftoverFolder } from "./lib/folders.js";
 import { aurral, BusyError, DEEZER_GAP, deezerLabel, findLyrics } from "./lib/lookup.js";
 import { buildPage, progress } from "./lib/page.js";
@@ -67,11 +67,12 @@ async function lookUpWords(songs, { title, artist }, now) {
 async function findInLibrary(api, title, artist) {
   const response = await aurral(api, "/library/tracks/queue", {
     method: "POST",
-    body: JSON.stringify({ kind: "tracks", query: title, offset: 0, limit: 100 }),
+    // With the artist, because a title such as "You" alone finds more than one page of songs.
+    body: JSON.stringify({ kind: "tracks", query: `${baseTitle(title)} ${mainArtist(artist)}`, offset: 0, limit: 100 }),
   });
   if (!response.ok) throw new Error(`Aurral answered ${response.status} for the Library`);
-  const wanted = songKey(title, artist);
-  return (await response.json()).tracks.filter((track) => songKey(track.title, track.artist) === wanted);
+  const wanted = norm(baseTitle(title));
+  return (await response.json()).tracks.filter((track) => norm(baseTitle(track.title)) === wanted && sameArtist(track.artist, artist));
 }
 
 async function filesOf(api, id) {
