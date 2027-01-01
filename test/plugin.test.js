@@ -201,20 +201,10 @@ test("clears what is allowed, and those songs are judged again", async () => {
   await check();
   assert.deepEqual(await found(), { Graphic: "explicit" });
 });
-test("removes only the ticked songs, and takes only ticked entries off a list", async () => {
-  const files = {};
-  for (const title of ["One", "Two", "Three"]) files[title] = await song(title, "A", { label: true, words: EXPLICIT });
-  await check();
-  const form = (await page("select/explicit/1")).sections[0];
-  const key = (title) => form.fields.find(({ label }) => label === `A: ${title}`).key;
-  const values = { [key("One")]: true, [key("Two")]: false, [key("Three")]: true };
-  await assert.rejects(plugin.actions.removeSelected(input({ recycleFolder: bin }, { values: { [key("Two")]: false } })), /Tick/);
-  assert.equal((await plugin.actions.removeSelected(input({ recycleFolder: bin }, { values }))).message, "2 songs moved to the recycle folder");
-  assert.deepEqual(await Promise.all(Object.values(files).map(exists)), [false, true, false]);
-
+test("takes only ticked entries off the allowed list", async () => {
   await plugin.actions.allow(input({}, { payload: { artist: "B" } }));
   for (const title of ["One", "Two"]) await plugin.actions.allow(input({}, { payload: { artist: "A", title } }));
-  const { fields } = (await page("select/allowed/1")).sections[0];
+  const { fields } = (await page("allowed/select/1")).sections[0];
   assert.deepEqual(fields.map(({ label }) => label), ["A: One", "A: Two", "Everything by B"]);
   await plugin.actions.forgetSelected(input({}, { values: { [fields[0].key]: true, [fields[1].key]: false, [fields[2].key]: true } }));
   const { allow, allowArtists } = await state();
@@ -234,12 +224,16 @@ test("removes the explicit songs of one artist", async () => {
   const gone = [await song("One", "A", { label: true, words: EXPLICIT }), await song("Two", "A feat. B", { label: true, words: EXPLICIT })];
   const kept = [await song("Mild", "A", { label: true, words: "fuck" }), await song("Other", "AB", { label: true, words: EXPLICIT })];
   await check();
-  const { sections } = await page("artists");
-  assert.deepEqual(sections[0].items.map((item) => [item.title, item.actions[0].label]), [["A", "Remove 2 songs"], ["AB", "Remove 1 song"]]);
-  const { payload } = sections[0].items[0].actions[0];
+  const { items } = (await page()).sections.find(({ title }) => title === "Explicit songs");
+  assert.deepEqual(items.map((item) => [item.title, item.actions[0].label]), [["A", "Remove 2 songs"], ["AB", "Remove 1 song"]]);
+  const artist = await page(items[0].destination.page);
+  assert.deepEqual(artist.sections[0].items.map(({ title, meta }) => [title, meta]), [["One", "6 strong swear words"], ["Two", "6 strong swear words"]]);
+  const { payload } = artist.header.actions[0];
+  assert.deepEqual(payload, items[0].actions[0].payload);
   assert.equal((await plugin.actions.removeArtist(input({ recycleFolder: bin }, { payload }))).message, "2 songs moved to the recycle folder");
   for (const file of gone) assert.equal(await exists(file), false);
   for (const file of kept) assert.ok(await exists(file));
+  assert.equal((await page(items[0].destination.page)).header.title, "No explicit songs left");
 });
 test("Remove all handles songs that are on more than one album", async () => {
   const files = [];
@@ -389,9 +383,11 @@ test("doesn't look songs up twice", async () => {
 test("pages fit Aurral's limits, and only admins see songs", async () => {
   for (let index = 0; index < 60; index += 1) await song(`Song ${index}`, "A", { embedded: EXPLICIT, label: true });
   await song("Silent", "", { label: true });
+  await song("Nobody's", "", { embedded: EXPLICIT });
   for (let index = 0; index < 30; index += 1) await plugin.actions.allow(input({}, { payload: { artist: `Artist ${index}`, ...(index % 2 && { title: "Song" }) } }));
   await plugin.actions.check(input());
-  for (const key of ["home", "explicit", "artists", "unsure", "allowed", "select/explicit/1", "select/allowed/1"]) {
+  const artistKey = (await page()).sections[1].items[0].destination.page;
+  for (const key of ["home", artistKey, "unsure", "allowed", "allowed/select/1"]) {
     const { header, sections } = await page(key);
     assert.ok(header.title && sections.length <= 12, key);
     for (const { items = [], fields = [] } of sections) {
@@ -401,8 +397,8 @@ test("pages fit Aurral's limits, and only admins see songs", async () => {
       for (const item of items) { assert.ok((item.actions ?? []).length <= 3); for (const value of [item.title, item.detail, item.meta]) assert.notEqual(value, ""); }
     }
   }
-  assert.match(JSON.stringify(await page()), /60 songs in your Library/);
-  assert.equal(await page("explicit/9"), null);
+  assert.match(JSON.stringify(await page()), /61 songs by 2 artists/);
+  for (const key of ["explicit", "artist/nope", "allowed/select/9"]) assert.equal(await page(key), null);
   assert.equal(await page("nope"), null);
   assert.doesNotMatch(JSON.stringify(await page("home", {}, { role: "user" })), /Song \d/);
 });

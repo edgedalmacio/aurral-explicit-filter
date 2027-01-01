@@ -4,7 +4,7 @@ import path from "node:path";
 import { artistKey, baseTitle, DAY, mainArtist, norm, number, plural, sameArtist, sleep, songKey } from "./lib/common.js";
 import { removeLeftoverFolder } from "./lib/folders.js";
 import { aurral, BusyError, DEEZER_GAP, deezerLabel, findLyrics } from "./lib/lookup.js";
-import { allowEntries, buildPage, groupSongs, progress, songField } from "./lib/page.js";
+import { allowEntries, buildPage, groupSongs, progress } from "./lib/page.js";
 import { dropUnneededCopies, emptyRecycleFolder, openRecycleFolder, recycleCopy } from "./lib/recycle.js";
 import { changeState, onlyCheck, onlyRemoval, readJson, readState, saveSongs, writeJson } from "./lib/store.js";
 import { readTags, songFiles } from "./lib/tags.js";
@@ -360,12 +360,12 @@ function readChoice(payload) {
 }
 
 /** Removes the songs the page listed, in the background. */
-async function removeListed(input, pick = () => true, expected = input.payload?.count) {
-  const { dataFolder } = input;
+async function removeListed(input, pick = () => true) {
+  const { dataFolder, payload } = input;
   const result = await onlyRemoval(dataFolder, async () => {
     const songs = groupSongs(await readState(dataFolder), isAllowed).explicit.filter(pick);
     if (!songs.length) return { message: "Those songs are already gone", refresh: "page" };
-    if (expected !== songs.length) throw new Error(`Nothing was removed, because the list has changed. It now has ${plural(songs.length, "song")}. Reload the page and try again`);
+    if (payload?.count !== songs.length) throw new Error(`Nothing was removed, because the list has changed. It now has ${plural(songs.length, "song")}. Reload the page and try again`);
     await changeState(dataFolder, (state) => { state.removing = { done: 0, total: songs.length, at: Date.now() }; });
     try {
       return await removeSongs(input, songs, true);
@@ -431,10 +431,6 @@ export default {
       const artist = artistKey(input.payload?.artist);
       if (!artist) throw new Error("Choose an artist");
       return removeListed(input, (song) => artistKey(song.artist) === artist);
-    },
-    async removeSelected(input) {
-      const chosen = new Set(ticked(input.values));
-      return removeListed(input, (song) => chosen.has(songField(song)), chosen.size);
     },
     async forgetSelected({ dataFolder, values }) {
       const chosen = new Set(ticked(values));

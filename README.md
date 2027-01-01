@@ -28,12 +28,7 @@ An explicit label alone doesn't say much: one swear word counts the same as grap
 
 The whole Library is checked once a day. Nothing you already have is removed until you press a **Remove** button. The first check can take about an hour for 10,000 songs, and continues every 15 minutes until it's done.
 
-Everything explicit is in one list, and each song shows why it's there.
-
-- **Remove** or **Always allow** one song.
-- **Select several songs** has tick boxes, in groups of 20.
-- **Explicit songs by artist** removes or allows one artist's songs at a time.
-- **Remove all** removes the whole list. Press **Always allow** first on what you want to keep.
+Explicit songs are listed by artist. Remove or always allow everything by an artist, or open the artist to see why each song is there and choose song by song. **Remove all** removes the whole list, so press **Always allow** first on what you want to keep.
 
 A removed song can be requested again. With **Block explicit downloads** on, it's cancelled if its lyrics are still over the limits. **Always allowed** shows what you allow, and can clear it.
 

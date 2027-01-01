@@ -132,14 +132,15 @@ try {
 
   const before = filesLeft();
   await until("the check", async () => (await page()).includes("Graphic Song"), 90);
-  assert.doesNotMatch(await page("explicit"), /Harmless/);
+  assert.doesNotMatch(await page(), /Harmless|Halsey/);
   assert.deepEqual(await jobs(), [], "the check left a blocked download waiting");
   assert.deepEqual(filesLeft(), before, "a check removed a song");
   console.log("ok  lists the explicit song from its saved lyrics, cancels waiting downloads, and removes nothing");
 
-  const { sections } = await call("GET", `/plugins/${ID}/page?key=explicit`);
-  const songForm = (await call("GET", `/plugins/${ID}/page?key=select/explicit/1`)).sections[0];
-  assert.match(songForm.fields[0].label, /Graphic Song/);
+  const { items } = (await call("GET", `/plugins/${ID}/page?key=home`)).sections.find(({ title }) => title === "Explicit songs");
+  assert.equal(items[0].title, "Journey");
+  const { sections } = await call("GET", `/plugins/${ID}/page?key=${items[0].destination.page}`);
+  assert.equal(sections[0].items[0].title, "Graphic Song");
   await action("remove", { payload: sections[0].items[0].actions[0].payload });
   assert.deepEqual(filesLeft(), before.filter((file) => !file.startsWith("/music/Journey/")));
   const recycled = engine("exec", NAME, "find", "/music/#recycle", "-name", "*.m4a", "-size", "+0").trim();
@@ -152,8 +153,8 @@ try {
   console.log("ok  Remove recycles one song, and Aurral doesn't add it again");
 
   for (const title of ["One", "Two"]) await action("allow", { payload: { artist: "Nice Band", title } });
-  const listForm = (await call("GET", `/plugins/${ID}/page?key=select/allowed/1`)).sections[0];
-  await action("forgetSelected", { page: "select/allowed/1", values: Object.fromEntries(listForm.fields.map((field) => [field.key, field.label.endsWith("One")])) });
+  const listForm = (await call("GET", `/plugins/${ID}/page?key=allowed/select/1`)).sections[0];
+  await action("forgetSelected", { page: "allowed/select/1", values: Object.fromEntries(listForm.fields.map((field) => [field.key, field.label.endsWith("One")])) });
   assert.doesNotMatch(await page("allowed"), /"One"/);
   assert.match(await page("allowed"), /"Two"/);
   await action("clear", { page: "allowed" });
