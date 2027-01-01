@@ -1,7 +1,7 @@
 {
   "id": "explicit-filter",
   "name": "Explicit Filter",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "api": 2,
   "requires": ["pages"],
   "description": "Finds explicit songs by their label and lyrics, lists the ones you already have, and can cancel new downloads.",
@@ -15,7 +15,7 @@
     { "key": "recycleDays", "label": "Days to keep recycled songs", "type": "number", "min": 0, "default": 30, "placeholder": "30", "help": "Default: 30. After that they are deleted for good. 0 keeps them until you delete them." }
   ],
   "test": true,
-  "pages": { "home": { "title": "Explicit Filter", "page": "home", "description": "For admins" } },
+  "pages": { "home": { "title": "Explicit Filter", "page": "home", "description": "Explicit songs in your Library (admins only)" } },
   "actions": [
     { "id": "check", "label": "Check now", "target": "page", "admin": true, "background": true },
     { "id": "remove", "label": "Remove", "target": "page", "admin": true, "confirm": { "title": "Remove this song?", "message": "If it's on several albums, every copy goes. It moves to your recycle folder, or is deleted for good if you haven't set one.", "label": "Remove", "destructive": true } },
