@@ -364,15 +364,18 @@ function readChoice(payload, values) {
 }
 
 async function removeSongs(input, songs) {
-  let removed = 0;
+  const gone = new Set();
   let recycled = false;
   let problem = null;
-  let failures = 0;
+  let failures = 0; // in a row
   for (const song of songs) {
+    // Aurral removes every copy of a song at once, so this one can be gone already.
+    if (gone.has(song.path)) continue;
     try {
       const result = await removeFile(input, song);
       recycled = result.recycled;
-      removed += 1;
+      failures = 0;
+      for (const file of result.paths) gone.add(file);
       await changeState(input.dataFolder, (state) => {
         state.found = state.found.filter((entry) => !result.paths.includes(entry.path));
         const { title, artist } = song;
@@ -385,8 +388,9 @@ async function removeSongs(input, songs) {
       if ((failures += 1) >= MAX_FAILURES) break;
     }
   }
-  if (!removed && problem) throw new Error(problem);
-  return { message: `${plural(removed, "song")} ${recycled ? "moved to the recycle folder" : "deleted"}${problem ? `. ${plural(songs.length - removed, "song")} left: ${problem}` : ""}`, refresh: "page" };
+  const left = songs.filter((song) => !gone.has(song.path)).length;
+  if (!gone.size && problem) throw new Error(problem);
+  return { message: `${plural(gone.size, "song")} ${recycled ? "moved to the recycle folder" : "deleted"}${problem ? `. ${plural(left, "song")} left: ${problem}` : ""}`, refresh: "page" };
 }
 
 export default {

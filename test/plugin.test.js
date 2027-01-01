@@ -66,8 +66,8 @@ beforeEach(async () => {
     if (url.pathname.endsWith("/cancel")) { cancelled.push(url.pathname.split("/")[4]); return send(cancelAnswer, {}); }
     const track = tracks.find((entry) => String(entry.libraryTrackId) === url.pathname.split("/")[4]);
     if (!track) return send(404, {});
-    if (url.pathname.endsWith("/files")) return send(200, { paths: [track.file] });
-    if (req.method === "DELETE") { await rm(track.file, { force: true }); tracks = tracks.filter((entry) => entry !== track); return send(200, {}); }
+    if (url.pathname.endsWith("/files")) return send(200, { paths: [track.file, ...(track.copies ?? [])] });
+    if (req.method === "DELETE") { for (const file of [track.file, ...(track.copies ?? [])]) await rm(file, { force: true }); tracks = tracks.filter((entry) => entry !== track); return send(200, {}); }
     send(404, {});
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -184,6 +184,22 @@ test("Remove all takes only songs on the block list", async () => {
   assert.match((await plugin.actions.removeBlocked(input({ recycleFolder: bin }))).message, /^1 song/);
   assert.equal(await exists(blocked), false);
   assert.ok(await exists(explicit));
+});
+test("Remove all handles songs that are on more than one album", async () => {
+  const files = [];
+  for (let index = 0; index < 7; index += 1) {
+    const file = await song(`Twice ${index}`, "A", { label: false });
+    const copy = path.join(library, "A", "Best Of", path.basename(file));
+    await mkdir(path.dirname(copy), { recursive: true });
+    await writeFile(copy, await readFile(file));
+    tracks.at(-1).copies = [copy];
+    files.push(file, copy);
+  }
+  await plugin.actions.block(input({}, { payload: { artist: "A" } }));
+  await check();
+  assert.equal((await plugin.actions.removeBlocked(input({ recycleFolder: bin }))).message, "14 songs moved to the recycle folder");
+  for (const file of files) assert.equal(await exists(file), false);
+  assert.deepEqual((await state()).found, []);
 });
 test("says what was found in songs on the block list, labelled or not", async () => {
   await song("Loud", "A", { label: true, words: "fuck fuck sex" });
