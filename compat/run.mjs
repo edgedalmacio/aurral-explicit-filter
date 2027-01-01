@@ -131,7 +131,7 @@ try {
   console.log("ok  cancels an explicit download once blocking is on");
 
   const before = filesLeft();
-  await until("the check", async () => (await page()).includes("Graphic Song"), 90);
+  await until("the check", async () => (await page()).includes("Journey"), 60);
   assert.doesNotMatch(await page(), /Harmless|Halsey/);
   assert.deepEqual(await jobs(), [], "the check left a blocked download waiting");
   assert.deepEqual(filesLeft(), before, "a check removed a song");

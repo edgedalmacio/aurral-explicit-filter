@@ -227,7 +227,7 @@ test("removes the explicit songs of one artist", async () => {
   const { items } = (await page()).sections.find(({ title }) => title === "Explicit songs");
   assert.deepEqual(items.map((item) => [item.title, item.actions[0].label]), [["A", "Remove 2 songs"], ["AB", "Remove 1 song"]]);
   const artist = await page(items[0].destination.page);
-  assert.deepEqual(artist.sections[0].items.map(({ title, meta }) => [title, meta]), [["One", "6 strong swear words"], ["Two", "6 strong swear words"]]);
+  assert.deepEqual(artist.sections[0].items.map(({ title, detail }) => [title, detail]), [["One", "6 strong swear words · Album"], ["Two", "6 strong swear words · Album"]]);
   const { payload } = artist.header.actions[0];
   assert.deepEqual(payload, items[0].actions[0].payload);
   assert.equal((await plugin.actions.removeArtist(input({ recycleFolder: bin }, { payload }))).message, "2 songs moved to the recycle folder");
@@ -394,7 +394,7 @@ test("pages fit Aurral's limits, and only admins see songs", async () => {
       assert.ok(fields.length <= 20 && fields.every((field) => field.label.length <= 60 && /^[a-zA-Z][\w-]{0,39}$/.test(field.key)), key);
       assert.ok(items.length <= 50, key);
       assert.equal(new Set(items.map((item) => item.id ?? item.label)).size, items.length);
-      for (const item of items) { assert.ok((item.actions ?? []).length <= 3); for (const value of [item.title, item.detail, item.meta]) assert.notEqual(value, ""); }
+      for (const item of items) { assert.ok((item.actions ?? []).length <= 3); assert.equal(item.meta, undefined, "squashes the title"); for (const value of [item.title, item.detail]) assert.notEqual(value, ""); }
     }
   }
   assert.match(JSON.stringify(await page()), /61 songs by 2 artists/);
