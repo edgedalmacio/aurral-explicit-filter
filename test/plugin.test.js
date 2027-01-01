@@ -279,6 +279,33 @@ test("checks songs already waiting to download, but not upgrades", async () => {
   assert.deepEqual(cancelled, ["w1"]);
   assert.deepEqual((await state()).last.waiting, { waiting: 0, explicit: 0 }, "a cancelled song isn't waiting any more");
 });
+test("lyrics saved in a file need a label or LRCLIB to agree", async () => {
+  await song("Wrong Words", "A", { label: false, words: "la la la", embedded: EXPLICIT });
+  await song("Unknown To Deezer", "A", { words: "la la la", embedded: EXPLICIT });
+  await song("Agreed", "A", { label: false, words: EXPLICIT, embedded: EXPLICIT });
+  await song("Labelled", "A", { label: true, words: "la la la", embedded: EXPLICIT });
+  await song("Only In File", "A", { label: false, embedded: EXPLICIT });
+  await check();
+  assert.deepEqual(await found(), { Agreed: "explicit", Labelled: "explicit", "Only In File": "explicit" });
+});
+test("a label on one copy counts for the others, and a song without an artist is still listed", async () => {
+  await song("Nobody's", "", { embedded: EXPLICIT });
+  await song("Twice", "A", { words: "la la la" });
+  const copy = async (folder, tags) => { const file = path.join(library, "A", folder, "Twice.flac"); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, flac({ TITLE: "Twice", ARTIST: "A", ...tags })); };
+  await copy("Labelled", { ITUNESADVISORY: "1", LYRICS: EXPLICIT });
+  await copy("Unlabelled", { LYRICS: EXPLICIT });
+  await check();
+  assert.deepEqual((await state()).found.map((entry) => path.relative(library, entry.path)).sort(), ["A/Labelled/Twice.flac", "A/Unlabelled/Twice.flac", "Album/Nobody's.flac"]);
+});
+test("waits for LRCLIB before listing a song for its saved lyrics alone", async () => {
+  await song("Wrong Words", "A", { label: false, words: "la la la", embedded: EXPLICIT });
+  broken = "/lrclib";
+  await check();
+  assert.deepEqual(await found(), {});
+  broken = null;
+  await check();
+  assert.deepEqual(await found(), {});
+});
 test("says so when someone else cancelled a download first", async () => {
   labels.Bad = true; lyrics.Bad = EXPLICIT; cancelAnswer = 404;
   await queued("Bad", "A", { blockDownloads: true });

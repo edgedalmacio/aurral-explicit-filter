@@ -1,7 +1,7 @@
 {
   "id": "explicit-filter",
   "name": "Explicit Filter",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "api": 2,
   "requires": ["pages"],
   "description": "Finds explicit songs by their label and lyrics, lists the ones you already have, and can cancel new downloads.",

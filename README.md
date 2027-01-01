@@ -13,7 +13,7 @@ An explicit label alone doesn't say much: one swear word counts the same as grap
 | Sexual or drug words | 4 or more | Only songs with an explicit label |
 
 - Labels come from Deezer and from your music files.
-- Lyrics come from your music files, or from LRCLIB.
+- Lyrics come from your music files, or from LRCLIB. If the lyrics in a file look explicit but the song has no label, LRCLIB decides, because files can have the wrong lyrics saved in them.
 - A song with a label but no lyrics is never cancelled. It's listed for you to listen to.
 - **Always allow** on a song or artist wins over all of this.
 
@@ -46,7 +46,7 @@ It doesn't need any other plugin, and works alongside [Unplayed Cleanup](https:/
 - **It applies to everyone.** Aurral doesn't tell plugins who asked for a song.
 - **Counting words isn't understanding them.** It can miss a song with a mature theme and no such words, songs in other languages, and songs nobody labelled or transcribed. Check the list yourself.
 - **Songs under "Various Artists" can be missed.** Without the real artist, there is often no label or lyrics to find.
-- **Lyrics can be wrong.** Some files have the words of another song saved in them.
+- **Lyrics can be wrong.** LRCLIB sometimes has a censored version, so an explicit song without a label can be missed.
 
 Only admins can see the page. Song titles and artists are sent to Deezer and LRCLIB.
 

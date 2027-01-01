@@ -299,18 +299,26 @@ async function runCheck(input, budget) {
   const songs = await lookups(dataFolder);
   const save = () => saveLookups(dataFolder);
 
+  // Files can have the words of another song saved in them. Without a label to back them up, they are checked online.
+  const doubtful = (words) => Boolean(words) && judge({ label: false, words }, limits).verdict === "explicit";
+
   const tracks = new Map();
   for (const file of Object.values(files)) {
     if (!file.artist) continue;
     const key = songKey(file.title, file.artist);
-    const track = tracks.get(key) ?? { title: file.title, artist: file.artist, label: false, words: false };
+    const track = tracks.get(key) ?? { title: file.title, artist: file.artist, label: false, missing: false, doubtful: false };
     track.label ||= file.label;
-    track.words ||= Boolean(file.words);
+    track.missing ||= !file.words;
+    track.doubtful ||= doubtful(file.words);
     tracks.set(key, track);
   }
   const lookUpLyrics = (until) =>
     lookUpAll(
-      [...tracks].filter(([key, track]) => (track.label || songs[key]?.label?.value) && !track.words && due(songs[key]?.lyrics, now)).map(([, track]) => track),
+      [...tracks].filter(([key, track]) => {
+        const label = songs[key]?.label;
+        const needed = track.label || label?.value ? track.missing : label && track.doubtful;
+        return needed && due(songs[key]?.lyrics, now);
+      }).map(([, track]) => track),
       4, until, (track) => lookUpWords(songs, track, now), save,
     );
   // Songs labelled in their files first, so the list is useful before Deezer has answered for the rest.
@@ -325,12 +333,17 @@ async function runCheck(input, budget) {
   const found = [];
   let labelled = 0;
   for (const [file, { title, artist, album, size, label, words }] of Object.entries(files)) {
-    const looked = songs[songKey(title, artist)];
-    const marked = label || looked?.label?.value === true;
+    const key = songKey(title, artist);
+    const looked = songs[key];
+    // A label on one copy counts for all of them.
+    const marked = label || tracks.get(key)?.label || looked?.label?.value === true;
     if (marked) labelled += 1;
     // Not looked up yet is not the same as "no lyrics found".
-    if (marked && !words && !looked?.lyrics) continue;
-    const result = judge({ label: marked, words: words ?? looked?.lyrics?.value ?? null }, limits);
+    const online = looked?.lyrics;
+    // A song without an artist can't be looked up.
+    const unsure = Boolean(artist) && !marked && doubtful(words);
+    if ((unsure || (marked && !words)) && !online) continue;
+    const result = judge({ label: marked, words: (unsure ? online.value ?? words : words ?? online?.value) ?? null }, limits);
     // The path as Aurral knows it, which can go through a link.
     const place = path.join(input.libraryFolder, path.relative(libraryFolder, file));
     if (result.verdict !== "fine") found.push({ id: shortId(place), path: place, title, artist, album, size, verdict: result.verdict, reason: result.reason });
