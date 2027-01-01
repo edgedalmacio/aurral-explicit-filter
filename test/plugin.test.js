@@ -44,6 +44,12 @@ const queued = (title, artist, settings, jobId = "j1") => plugin.events["downloa
 const check = (settings) => plugin.actions.check(input(settings));
 const page = async (key = "home", settings = {}, user = { role: "admin" }) => plugin.page(input(settings, { page: key, user }));
 
+/** Presses the button as the page shows it. */
+const removeAll = async () => {
+  const count = (await page()).header.actions.find((action) => action.id === "removeAll")?.payload.count;
+  return plugin.actions.removeAll(input({ recycleFolder: bin }, { payload: { count } }));
+};
+
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "explicit-"));
   library = path.join(root, "music"); dataFolder = path.join(root, "data"); bin = path.join(library, "#recycle");
@@ -177,14 +183,36 @@ test("removes nothing when Aurral has another file under that name", async () =>
   await assert.rejects(plugin.actions.remove(input({}, { payload: { id: (await state()).found[0].id } })), /doesn't have/);
   assert.ok(await exists(file));
 });
-test("Remove all takes only songs on the block list", async () => {
-  const blocked = await song("Quiet", "A", { label: false });
-  const explicit = await song("Graphic", "A", { label: true, words: EXPLICIT });
+test("Remove all takes exactly the songs on the explicit list", async () => {
+  const gone = [await song("Quiet", "A", { label: false }), await song("Graphic", "A", { label: true, words: EXPLICIT })];
+  const kept = [await song("Allowed", "A", { label: true, words: EXPLICIT }), await song("Silent", "A", { label: true }), await song("Mild", "A", { label: true, words: "fuck" })];
   await plugin.actions.block(input({}, { payload: { artist: "A", title: "Quiet" } }));
-  await plugin.actions.check(input());
-  assert.match((await plugin.actions.removeBlocked(input({ recycleFolder: bin }))).message, /^1 song/);
-  assert.equal(await exists(blocked), false);
-  assert.ok(await exists(explicit));
+  await check();
+  await plugin.actions.allow(input({}, { payload: { artist: "A", title: "Allowed" } }));
+  assert.equal((await removeAll()).message, "2 songs moved to the recycle folder");
+  for (const file of gone) assert.equal(await exists(file), false);
+  for (const file of kept) assert.ok(await exists(file));
+});
+test("an old page never removes songs it didn't show", async () => {
+  const file = await song("One", "A", { label: true, words: EXPLICIT });
+  await check();
+  const { payload } = (await page()).header.actions.find((action) => action.id === "removeAll");
+  const added = await song("Two", "A", { label: true, words: EXPLICIT });
+  await check();
+  await assert.rejects(plugin.actions.removeAll(input({ recycleFolder: bin }, { payload })), /Nothing was removed.*2 songs/);
+  await assert.rejects(plugin.actions.removeAll(input({ recycleFolder: bin })), /Nothing was removed/);
+  for (const each of [file, added]) assert.ok(await exists(each));
+});
+test("removes the explicit songs of one artist", async () => {
+  const gone = [await song("One", "A", { label: true, words: EXPLICIT }), await song("Two", "A feat. B", { label: true, words: EXPLICIT })];
+  const kept = [await song("Mild", "A", { label: true, words: "fuck" }), await song("Other", "AB", { label: true, words: EXPLICIT })];
+  await check();
+  const { sections } = await page("artists");
+  assert.deepEqual(sections[0].items.map((item) => [item.title, item.actions[0].label]), [["A", "Remove 2 songs"], ["AB", "Remove 1 song"]]);
+  const { payload } = sections[0].items[0].actions[0];
+  assert.equal((await plugin.actions.removeArtist(input({ recycleFolder: bin }, { payload }))).message, "2 songs moved to the recycle folder");
+  for (const file of gone) assert.equal(await exists(file), false);
+  for (const file of kept) assert.ok(await exists(file));
 });
 test("Remove all handles songs that are on more than one album", async () => {
   const files = [];
@@ -198,7 +226,7 @@ test("Remove all handles songs that are on more than one album", async () => {
   }
   await plugin.actions.block(input({}, { payload: { artist: "A" } }));
   await check();
-  assert.equal((await plugin.actions.removeBlocked(input({ recycleFolder: bin }))).message, "14 songs moved to the recycle folder");
+  assert.equal((await removeAll()).message, "14 songs moved to the recycle folder");
   for (const file of files) assert.equal(await exists(file), false);
   assert.deepEqual((await state()).found, []);
 });
@@ -210,10 +238,10 @@ test("Remove all shows how far it is, and runs once at a time", async () => {
   let second;
   duringDelete = async () => {
     const { header } = await page();
-    seen.push([header.detail, header.actions.some((action) => action.id === "removeBlocked")]);
-    second ??= await plugin.actions.removeBlocked(input({ recycleFolder: bin }));
+    seen.push([header.detail, header.actions.some((action) => action.id === "removeAll")]);
+    second ??= await removeAll();
   };
-  assert.equal((await plugin.actions.removeBlocked(input({ recycleFolder: bin }))).message, "4 songs moved to the recycle folder");
+  assert.equal((await removeAll()).message, "4 songs moved to the recycle folder");
   assert.deepEqual(seen, [0, 1, 2, 3].map((done) => [`Removing songs: ${done} of 4 done (${done * 25}%)`, false]));
   assert.match(second.message, /^Already removing/);
   assert.equal((await page()).header.detail, undefined);
@@ -240,7 +268,7 @@ test("says what was found in songs on the block list, labelled or not", async ()
   await song("Silent", "A", { label: true });
   await plugin.actions.block(input({}, { payload: { artist: "A" } }));
   await check();
-  const { sections } = await page("blocked/1");
+  const { sections } = await page("explicit/1");
   assert.deepEqual(Object.fromEntries(sections[0].items.map((item) => [item.title, item.meta])), {
     Loud: "Artist on your block list: 2 strong swear words, 1 sexual or drug word",
     Unlabelled: "Artist on your block list: 1 strong swear word",
@@ -353,7 +381,7 @@ test("pages fit Aurral's limits, and only admins see songs", async () => {
   await song("Silent", "", { label: true });
   await plugin.actions.block(input({}, { payload: { artist: "A", title: "Song 1" } }));
   await plugin.actions.check(input());
-  for (const key of ["home", "explicit", "blocked", "unsure", "lists"]) {
+  for (const key of ["home", "explicit", "artists", "unsure", "lists"]) {
     const { header, sections } = await page(key);
     assert.ok(header.title && sections.length <= 12, key);
     for (const { items = [] } of sections) {
@@ -362,10 +390,15 @@ test("pages fit Aurral's limits, and only admins see songs", async () => {
       for (const item of items) { assert.ok((item.actions ?? []).length <= 3); for (const value of [item.title, item.detail, item.meta]) assert.notEqual(value, ""); }
     }
   }
-  assert.match(JSON.stringify(await page()), /59 songs by their lyrics/);
+  assert.match(JSON.stringify(await page()), /60 songs in your Library/);
   assert.equal(await page("explicit/9"), null);
   assert.equal(await page("nope"), null);
   assert.doesNotMatch(JSON.stringify(await page("home", {}, { role: "user" })), /Song \d/);
+});
+test("the manifest fits Aurral's limits", async () => {
+  const { actions, settings } = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
+  for (const { id, label, confirm } of actions) assert.ok(plugin.actions[id] && label.length <= 40 && (confirm?.message.length ?? 0) <= 300, id);
+  for (const { key, help } of settings) assert.ok(help.length <= 300, key);
 });
 test("empties only its own old folders", async () => {
   const own = path.join(bin, ".aurral-explicit-filter");

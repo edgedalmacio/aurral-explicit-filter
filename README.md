@@ -26,9 +26,17 @@ An explicit label alone doesn't say much: one swear word counts the same as grap
 
 ## Songs you already have
 
-The whole Library is checked once a day. Nothing you already have is removed until you press **Remove** or **Remove all on block list**. The first check can take about an hour for 10,000 songs, and continues every 15 minutes until it's done.
+The whole Library is checked once a day. Nothing you already have is removed until you press a **Remove** button. The first check can take about an hour for 10,000 songs, and continues every 15 minutes until it's done.
 
-**Remove all on block list** runs in the background. Aurral's plugin pages don't update by themselves, so press **Refresh** to see how far it is.
+Everything explicit is in one list: songs judged by their lyrics, and songs or artists you blocked yourself. Each one shows why it's there.
+
+- **Remove** or **Always allow** one song.
+- **Explicit songs by artist** removes or allows one artist's songs at a time.
+- **Remove all** removes the whole list. Press **Always allow** first on what you want to keep.
+
+Removed songs go on your block list, so they don't come back.
+
+Removing many songs runs in the background. Aurral's plugin pages don't update by themselves, so press **Refresh** to see how far it is.
 
 Set a **Recycle folder** to keep removed songs for a while. A NAS recycle bin such as `#recycle` works: songs go into a hidden folder there, `.aurral-explicit-filter`, and only this plugin's own folders are emptied. Without one, songs are deleted for good.
 
