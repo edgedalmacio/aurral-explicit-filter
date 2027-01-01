@@ -1,10 +1,9 @@
-import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import { artistKey, baseTitle, DAY, mainArtist, norm, number, plural, sameArtist, sleep, songKey } from "./lib/common.js";
+import { artistKey, baseTitle, DAY, filesRemoved, isAllowed, mainArtist, norm, number, plural, sameArtist, shortId, sleep, songKey } from "./lib/common.js";
 import { removeLeftoverFolder } from "./lib/folders.js";
 import { aurral, BusyError, DEEZER_GAP, deezerLabel, findLyrics } from "./lib/lookup.js";
-import { allowEntries, buildPage, groupSongs, progress } from "./lib/page.js";
+import { buildPage, groupSongs, progress } from "./lib/page.js";
 import { dropUnneededCopies, emptyRecycleFolder, openRecycleFolder, recycleCopy } from "./lib/recycle.js";
 import { changeState, onlyCheck, onlyRemoval, readJson, readState, saveSongs, writeJson } from "./lib/store.js";
 import { readTags, songFiles } from "./lib/tags.js";
@@ -18,15 +17,13 @@ const EVENT_BUDGET = 8_000;
 const RETRY_AFTER = 30 * DAY;
 const MAX_LOG = 100;
 const MAX_FAILURES = 5;
+const DELETE_TIMEOUT = 120_000;
 
 const readLimits = (settings) => ({
   strong: number(settings.strongLimit, "Strong swear words", 6, 1),
   slurs: number(settings.slurLimit, "Slurs", 2, 1),
   themes: number(settings.themeLimit, "Sexual or drug words", 4, 1),
 });
-
-/** What you always allow wins over labels and lyrics. */
-export const isAllowed = (state, title, artist) => Boolean(state.allow[songKey(title, artist)] || state.allowArtists[artistKey(artist)]);
 
 // ---------- Looking songs up ----------
 
@@ -75,18 +72,24 @@ async function filesOf(api, id) {
 }
 
 /** Matches by file, so a wrong tag can never remove another song. */
-async function findTrackId(api, file, { title, artist }) {
-  for (const track of await findInLibrary(api, title, artist))
-    if ((await filesOf(api, track.libraryTrackId)).includes(file)) return track.libraryTrackId;
+async function findTrack(api, { path: file, title, artist }) {
+  for (const { libraryTrackId: id } of await findInLibrary(api, title, artist)) {
+    const paths = await filesOf(api, id);
+    if (paths.includes(file)) return { id, paths };
+  }
   return null;
 }
 
 async function removeFile({ settings, libraryFolder, api }, song, now = Date.now()) {
   const recycle = await openRecycleFolder(settings, libraryFolder);
-  const id = await findTrackId(api, song.path, song);
-  if (id === null) throw new Error(`Aurral doesn't have "${song.title}" at that place. Scan the Library, then check again`);
-  const paths = await filesOf(api, id);
+  const track = await findTrack(api, song);
+  if (!track) throw new Error(`Aurral doesn't have "${song.title}" at that place. Scan the Library, then check again`);
+  const { id, paths } = track;
+  // Aurral removes every copy of a song. One the page didn't mention is never removed.
+  const known = filesRemoved([song]);
+  if (paths.some((file) => !known.has(file))) throw new Error(`"${song.title}" has other copies that weren't listed. Press Check now, then try again`);
   const copies = [];
+  let sent = false;
   let response;
   try {
     if (recycle)
@@ -94,16 +97,18 @@ async function removeFile({ settings, libraryFolder, api }, song, now = Date.now
         const copy = await recycleCopy(recycle, file, now);
         if (copy) copies.push(copy);
       }
-    response = await aurral(api, `/library/tracks/${id}`, { method: "DELETE" });
+    sent = true;
+    response = await aurral(api, `/library/tracks/${id}`, { method: "DELETE", signal: AbortSignal.timeout(DELETE_TIMEOUT) });
   } finally {
-    await dropUnneededCopies(copies);
+    // Without an answer Aurral may still delete the song, so its copy stays.
+    if (response || !sent) await dropUnneededCopies(copies);
   }
   if (!response.ok) throw new Error(`Aurral answered ${response.status} and kept "${song.title}"`);
   for (const file of paths)
     await removeLeftoverFolder(path.dirname(file), libraryFolder).catch((error) =>
       console.warn(`Couldn't tidy a folder (${error.code ?? error.name})`),
     );
-  return { paths, recycled: Boolean(recycle) };
+  return paths;
 }
 
 // ---------- New downloads ----------
@@ -135,11 +140,11 @@ async function onQueued(input, { jobId, track }, now = Date.now()) {
   if (result === "report" && settings.blockDownloads === true) {
     const response = await aurral(api, `/playlists/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
     // 409: it finished first, so the "finished" event removes it. 404: someone else cancelled it.
-    result = response.ok ? "blocked" : response.status === 409 ? "late" : "failed";
+    result = response.ok ? "blocked" : ({ 404: "gone", 409: "late" }[response.status] ?? "failed");
     if (result === "failed") console.warn(`Aurral answered ${response.status} and didn't cancel a download`);
   }
   await changeState(dataFolder, (state) => addToLog(state, track, result, reason, now));
-  if (result !== "late") console.log(`${{ blocked: "Cancelled", report: "Would cancel", unsure: "Can't judge", owned: "Already in the Library", failed: "Couldn't cancel" }[result]}: ${track.artist} - ${track.title} (${reason})`);
+  if (result !== "late" && result !== "gone") console.log(`${{ blocked: "Cancelled", report: "Would cancel", unsure: "Can't judge", owned: "Already in the Library", failed: "Couldn't cancel" }[result]}: ${track.artist} - ${track.title} (${reason})`);
   return result;
 }
 
@@ -193,10 +198,12 @@ async function checkWaiting(input, stopAt) {
   const rules = JSON.stringify([readLimits(settings), settings.blockDownloads === true, lists]);
   const before = waiting.rules === rules ? waiting.jobs : {};
   const judged = {};
+  let looked = false;
   for (const job of jobs) {
     if (before[job.id]) { judged[job.id] = before[job.id]; continue; }
     if (Date.now() >= stopAt) continue;
-    const track = { title: job.trackName, artist: job.artistName, album: job.albumName };
+    const track = { title: job.trackName, artist: job.artistName };
+    looked = true;
     try {
       const result = await onQueued(input, { jobId: job.id, track });
       if (result !== "failed") judged[job.id] = result;
@@ -204,8 +211,10 @@ async function checkWaiting(input, stopAt) {
       console.warn(`Couldn't check a waiting download: ${error.message}`);
     }
   }
+  if (looked) await saveLookups(dataFolder);
   await changeState(dataFolder, (state) => { state.waiting = { rules, jobs: judged }; });
-  return { waiting: jobs.length, explicit: Object.values(judged).filter((result) => result !== "fine" && result !== "unsure").length };
+  const left = jobs.filter((job) => !["blocked", "gone", "late"].includes(judged[job.id]));
+  return { waiting: left.length, explicit: left.filter((job) => !["fine", "unsure", undefined].includes(judged[job.id])).length };
 }
 
 /** Waiting downloads every time. The whole Library once a day, or until a long first check is done. */
@@ -272,8 +281,6 @@ async function lookUpAll(items, workers, stopAt, lookUp, save) {
   return { left: waiting.length, problem: failures >= MAX_FAILURES ? problem : null };
 }
 
-const idOf = (file) => createHash("sha256").update(file).digest("hex").slice(0, 16);
-
 const check = (input, budget) => onlyCheck(input.dataFolder, () => runCheck(input, budget));
 
 async function runCheck(input, budget) {
@@ -296,7 +303,7 @@ async function runCheck(input, budget) {
   for (const file of Object.values(files)) {
     if (!file.artist) continue;
     const key = songKey(file.title, file.artist);
-    const track = tracks.get(key) ?? { title: file.title, artist: file.artist, album: file.album, label: false, words: false };
+    const track = tracks.get(key) ?? { title: file.title, artist: file.artist, label: false, words: false };
     track.label ||= file.label;
     track.words ||= Boolean(file.words);
     tracks.set(key, track);
@@ -315,22 +322,27 @@ async function runCheck(input, budget) {
   if (recycle)
     await emptyRecycleFolder(recycle, now).catch((error) => console.warn(`Couldn't empty the recycle folder (${error.code ?? error.name})`));
 
+  const found = [];
+  let labelled = 0;
+  for (const [file, { title, artist, album, size, label, words }] of Object.entries(files)) {
+    const looked = songs[songKey(title, artist)];
+    const marked = label || looked?.label?.value === true;
+    if (marked) labelled += 1;
+    // Not looked up yet is not the same as "no lyrics found".
+    if (marked && !words && !looked?.lyrics) continue;
+    const result = judge({ label: marked, words: words ?? looked?.lyrics?.value ?? null }, limits);
+    // The path as Aurral knows it, which can go through a link.
+    const place = path.join(input.libraryFolder, path.relative(libraryFolder, file));
+    if (result.verdict !== "fine") found.push({ id: shortId(place), path: place, title, artist, album, size, verdict: result.verdict, reason: result.reason });
+  }
+  // Aurral removes every copy of a song at once, so the page says how many there are.
+  await lookUpAll(found, 4, stopAt + 90_000, async (song) => {
+    song.copies = (await findTrack(api, song))?.paths.filter((file) => file !== song.path) ?? [];
+  }, async () => {});
+
   return changeState(dataFolder, async (state) => {
-    state.found = [];
-    let labelled = 0;
-    for (const [file, { title, artist, album, size, label, words }] of Object.entries(files)) {
-      const looked = songs[songKey(title, artist)];
-      const marked = label || looked?.label?.value === true;
-      if (marked) labelled += 1;
-      if (isAllowed(state, title, artist)) continue;
-      // Not looked up yet is not the same as "no lyrics found".
-      if (marked && !words && !looked?.lyrics) continue;
-      const result = judge({ label: marked, words: words ?? looked?.lyrics?.value ?? null }, limits);
-      // The path as Aurral knows it, which can go through a link.
-      const place = path.join(input.libraryFolder, path.relative(libraryFolder, file));
-      if (result.verdict !== "fine") state.found.push({ id: idOf(place), path: place, title, artist, album, size, verdict: result.verdict, reason: result.reason });
-    }
-    // Songs removed while this check ran.
+    // Without songs you allowed or removed while this check ran.
+    state.found = found.filter((song) => !isAllowed(state, song.title, song.artist));
     const there = await Promise.all(state.found.map((song) => stat(song.path).then(() => true, (error) => error.code !== "ENOENT")));
     state.found = state.found.filter((_, index) => there[index]);
     for (const [key, at] of Object.entries(state.fresh)) if (now - at > 60 * DAY) delete state.fresh[key];
@@ -343,12 +355,6 @@ async function runCheck(input, budget) {
 }
 
 // ---------- Buttons ----------
-
-function ticked(values) {
-  const chosen = Object.entries(values ?? {}).filter(([, value]) => value === true).map(([field]) => field);
-  if (!chosen.length) throw new Error("Tick at least one first");
-  return chosen;
-}
 
 function readChoice(payload) {
   const artist = String(payload?.artist ?? "").trim();
@@ -363,12 +369,12 @@ function readChoice(payload) {
 async function removeListed(input, pick = () => true) {
   const { dataFolder, payload } = input;
   const result = await onlyRemoval(dataFolder, async () => {
-    const songs = groupSongs(await readState(dataFolder), isAllowed).explicit.filter(pick);
+    const songs = groupSongs(await readState(dataFolder)).explicit.filter(pick);
     if (!songs.length) return { message: "Those songs are already gone", refresh: "page" };
-    if (payload?.count !== songs.length) throw new Error(`Nothing was removed, because the list has changed. It now has ${plural(songs.length, "song")}. Reload the page and try again`);
+    if (payload?.count !== filesRemoved(songs).size) throw new Error(`Nothing was removed, because the list has changed. It now has ${plural(songs.length, "song")}. Reload the page and try again`);
     await changeState(dataFolder, (state) => { state.removing = { done: 0, total: songs.length, at: Date.now() }; });
     try {
-      return await removeSongs(input, songs, true);
+      return await removeSongs(input, songs, { showProgress: true });
     } finally {
       await changeState(dataFolder, (state) => { state.removing = null; });
     }
@@ -376,21 +382,26 @@ async function removeListed(input, pick = () => true) {
   return result ?? { message: "Already removing songs. Press Refresh to see how far it is", refresh: "page" };
 }
 
-async function removeSongs(input, songs, showProgress = false) {
+async function removeSongs(input, songs, { showProgress = false } = {}) {
+  const stopAt = Date.now() + ACTION_BUDGET;
   const gone = new Set();
-  let recycled = false;
+  const recycled = Boolean(String(input.settings.recycleFolder ?? "").trim());
   let problem = null;
   let failures = 0; // in a row
   for (const song of songs) {
     // Aurral removes every copy of a song at once, so this one can be gone already.
     if (gone.has(song.path)) continue;
+    if (Date.now() >= stopAt) { problem = "time is up. Press the button again to continue"; break; }
     try {
-      const result = await removeFile(input, song);
-      recycled = result.recycled;
+      const paths = await removeFile(input, song).catch(async (error) => {
+        // Aurral can delete a song and still answer too late.
+        if (await stat(song.path).then(() => true, ({ code }) => code !== "ENOENT")) throw error;
+        return [song.path];
+      });
       failures = 0;
-      for (const file of result.paths) gone.add(file);
+      for (const file of paths) gone.add(file);
       await changeState(input.dataFolder, (state) => {
-        state.found = state.found.filter((entry) => !result.paths.includes(entry.path));
+        state.found = state.found.filter((entry) => !gone.has(entry.path));
         if (showProgress) state.removing = { done: songs.filter((entry) => gone.has(entry.path)).length, total: songs.length, at: Date.now() };
       });
     } catch (error) {
@@ -414,7 +425,7 @@ export default {
   scheduled,
   async page({ settings, dataFolder, user, page }) {
     if (user?.role !== "admin") return { header: { title: "Explicit Filter" }, sections: [{ type: "text", body: "Only admins can see this page." }] };
-    return buildPage(page, await readState(dataFolder), settings, isAllowed);
+    return buildPage(page, await readState(dataFolder), settings);
   },
   actions: {
     async check(input) {
@@ -431,16 +442,6 @@ export default {
       const artist = artistKey(input.payload?.artist);
       if (!artist) throw new Error("Choose an artist");
       return removeListed(input, (song) => artistKey(song.artist) === artist);
-    },
-    async forgetSelected({ dataFolder, values }) {
-      const chosen = new Set(ticked(values));
-      const count = await changeState(dataFolder, (state) => {
-        const entries = allowEntries(state).filter(({ field }) => chosen.has(field));
-        for (const { from, key } of entries) delete state[from][key];
-        state.lists += 1;
-        return entries.length;
-      });
-      return { message: `Took ${count} off the list`, refresh: "page" };
     },
     async refresh({ dataFolder }) {
       return { message: progress(await readState(dataFolder), Date.now()) ?? "Nothing is being removed", refresh: "page" };

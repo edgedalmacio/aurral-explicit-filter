@@ -153,13 +153,12 @@ try {
   console.log("ok  Remove recycles one song, and Aurral doesn't add it again");
 
   for (const title of ["One", "Two"]) await action("allow", { payload: { artist: "Nice Band", title } });
-  const listForm = (await call("GET", `/plugins/${ID}/page?key=allowed/select/1`)).sections[0];
-  await action("forgetSelected", { page: "allowed/select/1", values: Object.fromEntries(listForm.fields.map((field) => [field.key, field.label.endsWith("One")])) });
+  await action("forget", { page: "allowed", payload: { artist: "Nice Band", title: "One" } });
   assert.doesNotMatch(await page("allowed"), /"One"/);
   assert.match(await page("allowed"), /"Two"/);
   await action("clear", { page: "allowed" });
   assert.match(await page("allowed"), /Nothing yet/);
-  console.log("ok  takes ticked entries off the allowed list, and clears it");
+  console.log("ok  takes an entry off the allowed list, and clears it");
 } catch (error) {
   failed = true;
   console.error(`FAILED with ${IMAGE}:`, error.message);

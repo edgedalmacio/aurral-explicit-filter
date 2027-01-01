@@ -1,7 +1,7 @@
 {
   "id": "explicit-filter",
   "name": "Explicit Filter",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "api": 2,
   "requires": ["pages"],
   "description": "Finds explicit songs by their label and lyrics, lists the ones you already have, and can cancel new downloads.",
@@ -18,10 +18,9 @@
   "pages": { "home": { "title": "Explicit Filter", "page": "home", "description": "For admins" } },
   "actions": [
     { "id": "check", "label": "Check now", "target": "page", "admin": true, "background": true },
-    { "id": "remove", "label": "Remove", "target": "page", "admin": true, "confirm": { "title": "Remove this song?", "message": "It moves to your recycle folder, or is deleted for good if you haven't set one.", "label": "Remove", "destructive": true } },
-    { "id": "removeAll", "label": "Remove all", "target": "page", "admin": true, "background": true, "confirm": { "title": "Remove every explicit song?", "message": "Some were judged only by counting words, so press Always allow first on any you want to keep. Songs move to your recycle folder, or are deleted for good if you haven't set one. Press Refresh to see how far it is.", "label": "Remove all", "destructive": true } },
-    { "id": "removeArtist", "label": "Remove songs", "target": "page", "admin": true, "background": true, "confirm": { "title": "Remove this artist's explicit songs?", "message": "Only their songs on the explicit list are removed. Songs move to your recycle folder, or are deleted for good if you haven't set one. Press Refresh to see how far it is.", "label": "Remove songs", "destructive": true } },
-    { "id": "forgetSelected", "label": "Take selected off list", "target": "page", "admin": true },
+    { "id": "remove", "label": "Remove", "target": "page", "admin": true, "confirm": { "title": "Remove this song?", "message": "If it's on several albums, every copy goes. It moves to your recycle folder, or is deleted for good if you haven't set one.", "label": "Remove", "destructive": true } },
+    { "id": "removeAll", "label": "Remove all", "target": "page", "admin": true, "background": true, "confirm": { "title": "Remove every explicit song?", "message": "Press Always allow first on any you want to keep. If a song is on several albums, every copy goes. Songs move to your recycle folder, or are deleted for good if you haven't set one. Press Refresh to see how far it is.", "label": "Remove all", "destructive": true } },
+    { "id": "removeArtist", "label": "Remove songs", "target": "page", "admin": true, "background": true, "confirm": { "title": "Remove this artist's explicit songs?", "message": "Only their songs on the explicit list go, with every copy of them on other albums. Songs move to your recycle folder, or are deleted for good if you haven't set one. Press Refresh to see how far it is.", "label": "Remove songs", "destructive": true } },
     { "id": "refresh", "label": "Refresh", "target": "page", "admin": true },
     { "id": "allow", "label": "Always allow", "target": "page", "admin": true },
     { "id": "clear", "label": "Clear list", "target": "page", "admin": true, "confirm": { "title": "Stop allowing everything?", "message": "Every song and artist comes off this list, and is judged by its label and lyrics again. No music is removed. This can't be undone.", "label": "Clear list", "destructive": true } },

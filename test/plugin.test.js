@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from "node:test";
 process.env.EXPLICIT_FILTER_GAP = "0";
 const EXPLICIT = Array(6).fill("fuck").join(" ");
 let duringDelete = null;
+let slowAnswer = false;
 let root, library, dataFolder, bin, server, origin, plugin, tracks, labels, lyrics, jobs, cancelled, broken, cancelAnswer, asked, refused, busy;
 
 const flac = (tags) => {
@@ -74,7 +75,7 @@ beforeEach(async () => {
     const track = tracks.find((entry) => String(entry.libraryTrackId) === url.pathname.split("/")[4]);
     if (!track) return send(404, {});
     if (url.pathname.endsWith("/files")) return send(200, { paths: [track.file, ...(track.copies ?? [])] });
-    if (req.method === "DELETE") { await duringDelete?.(); for (const file of [track.file, ...(track.copies ?? [])]) await rm(file, { force: true }); tracks = tracks.filter((entry) => entry !== track); return send(200, {}); }
+    if (req.method === "DELETE") { await duringDelete?.(); for (const file of [track.file, ...(track.copies ?? [])]) await rm(file, { force: true }); tracks = tracks.filter((entry) => entry !== track); return slowAnswer ? res.destroy() : send(200, {}); }
     send(404, {});
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -83,7 +84,7 @@ beforeEach(async () => {
   process.env.EXPLICIT_FILTER_LRCLIB = `${origin}/lrclib`;
   plugin ??= (await import("../index.js")).default;
 });
-afterEach(async () => { duringDelete = null; server.closeAllConnections(); await new Promise((done) => server.close(done)); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { duringDelete = null; slowAnswer = false; server.closeAllConnections(); await new Promise((done) => server.close(done)); await rm(root, { recursive: true, force: true }); });
 
 test("sorts the Library by label and lyrics, and removes nothing", async () => {
   await song("Graphic", "A", { label: true, words: EXPLICIT });
@@ -201,15 +202,6 @@ test("clears what is allowed, and those songs are judged again", async () => {
   await check();
   assert.deepEqual(await found(), { Graphic: "explicit" });
 });
-test("takes only ticked entries off the allowed list", async () => {
-  await plugin.actions.allow(input({}, { payload: { artist: "B" } }));
-  for (const title of ["One", "Two"]) await plugin.actions.allow(input({}, { payload: { artist: "A", title } }));
-  const { fields } = (await page("allowed/select/1")).sections[0];
-  assert.deepEqual(fields.map(({ label }) => label), ["A: One", "A: Two", "Everything by B"]);
-  await plugin.actions.forgetSelected(input({}, { values: { [fields[0].key]: true, [fields[1].key]: false, [fields[2].key]: true } }));
-  const { allow, allowArtists } = await state();
-  assert.deepEqual([Object.values(allow).map(({ title }) => title), allowArtists], [["Two"], {}]);
-});
 test("an old page never removes songs it didn't show", async () => {
   const file = await song("One", "A", { label: true, words: EXPLICIT });
   await check();
@@ -285,7 +277,59 @@ test("checks songs already waiting to download, but not upgrades", async () => {
   jobs = [{ id: "w1", trackName: "Bad", artistName: "A" }, { id: "w2", trackName: "Bad", artistName: "A", upgradeForJobId: "x" }];
   await plugin.actions.check(input({ blockDownloads: true }));
   assert.deepEqual(cancelled, ["w1"]);
-  assert.deepEqual((await state()).last.waiting, { waiting: 1, explicit: 1 });
+  assert.deepEqual((await state()).last.waiting, { waiting: 0, explicit: 0 }, "a cancelled song isn't waiting any more");
+});
+test("says so when someone else cancelled a download first", async () => {
+  labels.Bad = true; lyrics.Bad = EXPLICIT; cancelAnswer = 404;
+  await queued("Bad", "A", { blockDownloads: true });
+  assert.equal((await state()).log[0].result, "gone");
+  assert.match(JSON.stringify(await page()), /Someone cancelled it first/);
+});
+test("the 15 minute run saves what it looked up", async () => {
+  await check();
+  labels.New = true; lyrics.New = EXPLICIT;
+  jobs = [{ id: "w1", trackName: "New", artistName: "A" }];
+  await plugin.scheduled(input());
+  assert.equal(JSON.parse(await readFile(path.join(dataFolder, "songs.json"), "utf8"))["a|new"].label.value, true);
+});
+test("says when other copies go too, and never removes one it didn't mention", async () => {
+  const file = await song("Hit", "A", { label: true, words: EXPLICIT });
+  const clean = path.join(library, "A", "Best Of", "Hit.flac");
+  await mkdir(path.dirname(clean), { recursive: true });
+  // Tagged as another song, so this copy isn't on the list itself.
+  await writeFile(clean, flac({ TITLE: "Hit (radio edit)", ARTIST: "A" }));
+  await check();
+  const { payload } = (await page()).header.actions.find((action) => action.id === "removeAll");
+  tracks[0].copies = [clean];
+  assert.match((await plugin.actions.removeAll(input({ recycleFolder: bin }, { payload })).catch((error) => error)).message, /other copies/);
+  for (const each of [file, clean]) assert.ok(await exists(each));
+  await check();
+  const home = await page();
+  assert.equal(home.header.actions.find((action) => action.id === "removeAll").label, "Remove all 1 song + 1 copy");
+  const artist = await page(home.sections[1].items[0].destination.page);
+  assert.match(artist.sections[0].items[0].detail, /Remove also takes 1 other copy/);
+  await assert.rejects(plugin.actions.removeAll(input({ recycleFolder: bin }, { payload })), /Nothing was removed/);
+  assert.equal((await removeAll()).message, "2 songs moved to the recycle folder");
+  for (const each of [file, clean]) assert.equal(await exists(each), false);
+});
+test("keeps the recycled copy when Aurral deletes a song but doesn't answer", async () => {
+  const file = await song("Graphic", "A", { label: true, words: EXPLICIT });
+  await check();
+  slowAnswer = true;
+  assert.equal((await removeAll()).message, "1 song moved to the recycle folder");
+  assert.equal(await exists(file), false);
+  const own = path.join(bin, ".aurral-explicit-filter");
+  const [day] = (await readdir(own)).filter((name) => !name.startsWith("."));
+  assert.ok(await exists(path.join(own, day, "A", "Album", "Graphic.flac")));
+  assert.deepEqual(await found(), {});
+});
+test("a long removal stops in time and says how to continue", async (t) => {
+  const files = [await song("One", "A", { embedded: EXPLICIT }), await song("Two", "A", { embedded: EXPLICIT })];
+  await check();
+  const { now } = Date;
+  duringDelete = async () => { t.mock.method(Date, "now", () => now() + 26 * 60_000); };
+  assert.match((await removeAll()).message, /^1 song moved.*1 song left: time is up. Press the button again/);
+  assert.deepEqual([await exists(files[0]), await exists(files[1])], [false, true]);
 });
 test("the 15 minute run judges a waiting download once, until a list or setting changes", async () => {
   labels.Bad = true; lyrics.Bad = EXPLICIT;
@@ -387,7 +431,7 @@ test("pages fit Aurral's limits, and only admins see songs", async () => {
   for (let index = 0; index < 30; index += 1) await plugin.actions.allow(input({}, { payload: { artist: `Artist ${index}`, ...(index % 2 && { title: "Song" }) } }));
   await plugin.actions.check(input());
   const artistKey = (await page()).sections[1].items[0].destination.page;
-  for (const key of ["home", artistKey, "unsure", "allowed", "allowed/select/1"]) {
+  for (const key of ["home", artistKey, "unsure", "allowed"]) {
     const { header, sections } = await page(key);
     assert.ok(header.title && sections.length <= 12, key);
     for (const { items = [], fields = [] } of sections) {
@@ -398,7 +442,7 @@ test("pages fit Aurral's limits, and only admins see songs", async () => {
     }
   }
   assert.match(JSON.stringify(await page()), /61 songs by 2 artists/);
-  for (const key of ["explicit", "artist/nope", "allowed/select/9"]) assert.equal(await page(key), null);
+  for (const key of ["explicit", "artist/nope", "allowed/select/1"]) assert.equal(await page(key), null);
   assert.equal(await page("nope"), null);
   assert.doesNotMatch(JSON.stringify(await page("home", {}, { role: "user" })), /Song \d/);
 });

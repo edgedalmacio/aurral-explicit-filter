@@ -30,6 +30,8 @@ The whole Library is checked once a day. Nothing you already have is removed unt
 
 Explicit songs are listed by artist. Remove or always allow everything by an artist, or open the artist to see why each song is there and choose song by song. **Remove all** removes the whole list, so press **Always allow** first on what you want to keep.
 
+Aurral treats a song on several albums as one song, so removing it removes every copy. The list says when there are other copies, and how many.
+
 A removed song can be requested again. With **Block explicit downloads** on, it's cancelled if its lyrics are still over the limits. **Always allowed** shows what you allow, and can clear it.
 
 Removing many songs runs in the background. Aurral's plugin pages don't update by themselves, so press **Refresh** to see how far it is.
@@ -43,6 +45,8 @@ It doesn't need any other plugin, and works alongside [Unplayed Cleanup](https:/
 - **Previews still play.** Aurral streams a song before it's downloaded, and a plugin can't stop that.
 - **It applies to everyone.** Aurral doesn't tell plugins who asked for a song.
 - **Counting words isn't understanding them.** It can miss a song with a mature theme and no such words, songs in other languages, and songs nobody labelled or transcribed. Check the list yourself.
+- **Songs under "Various Artists" can be missed.** Without the real artist, there is often no label or lyrics to find.
+- **Lyrics can be wrong.** Some files have the words of another song saved in them.
 
 Only admins can see the page. Song titles and artists are sent to Deezer and LRCLIB.
 
