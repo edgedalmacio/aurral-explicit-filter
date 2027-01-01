@@ -15,7 +15,7 @@ An explicit label alone doesn't say much: one swear word counts the same as grap
 - Labels come from Deezer and from your music files.
 - Lyrics come from your music files, or from LRCLIB.
 - A song with a label but no lyrics is never cancelled. It's listed for you to listen to.
-- Your own **Always allow** and **Block** lists win over all of this.
+- Your own **Always allow** and **Block** lists win over all of this. Songs on your block list still show what was found in their lyrics.
 
 ## New downloads
 

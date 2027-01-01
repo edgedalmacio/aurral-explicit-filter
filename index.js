@@ -8,7 +8,7 @@ import { buildPage } from "./lib/page.js";
 import { dropUnneededCopies, emptyRecycleFolder, openRecycleFolder, recycleCopy } from "./lib/recycle.js";
 import { changeState, onlyCheck, readJson, readState, saveSongs, writeJson } from "./lib/store.js";
 import { readTags, songFiles } from "./lib/tags.js";
-import { countWords, judge } from "./lib/words.js";
+import { countWords, describe, judge } from "./lib/words.js";
 
 // Aurral ends a scheduled check after 10 minutes and a background action after 30. The rest waits for the next check.
 const SCHEDULED_BUDGET = 8 * 60_000;
@@ -309,9 +309,12 @@ async function runCheck(input, budget) {
     track.words ||= Boolean(file.words);
     tracks.set(key, track);
   }
+  // Blocked songs need no label, but their lyrics show why they are there.
+  const lists = await readState(dataFolder);
+  const wanted = (key, track) => track.label || songs[key]?.label?.value || listed(lists, track.title, track.artist)?.blocked;
   const lookUpLyrics = (until) =>
     lookUpAll(
-      [...tracks].filter(([key, track]) => (track.label || songs[key]?.label?.value) && !track.words && due(songs[key]?.lyrics, now)).map(([, track]) => track),
+      [...tracks].filter(([key, track]) => wanted(key, track) && !track.words && due(songs[key]?.lyrics, now)).map(([, track]) => track),
       4, until, (track) => lookUpWords(songs, track, now), save,
     );
   // Songs labelled in their files first, so the list is useful before Deezer has answered for the rest.
@@ -333,10 +336,12 @@ async function runCheck(input, budget) {
       const own = listed(state, title, artist);
       // Not looked up yet is not the same as "no lyrics found".
       if (!own && marked && !words && !looked?.lyrics) continue;
-      const result = own ?? judge({ label: marked, words: words ?? looked?.lyrics?.value ?? null }, limits);
+      const facts = { label: marked, words: words ?? looked?.lyrics?.value ?? null };
+      const result = own ?? judge(facts, limits);
+      const why = facts.words || looked?.lyrics ? describe(facts) : null;
       // The path as Aurral knows it, which can go through a link.
       const place = path.join(input.libraryFolder, path.relative(libraryFolder, file));
-      if (result.verdict !== "fine") state.found.push({ id: idOf(place), path: place, title, artist, album, size, verdict: result.verdict, reason: result.reason });
+      if (result.verdict !== "fine") state.found.push({ id: idOf(place), path: place, title, artist, album, size, verdict: result.verdict, reason: result.reason, why });
     }
     for (const [key, at] of Object.entries(state.fresh)) if (now - at > 60 * DAY) delete state.fresh[key];
     state.checkedAt = now;

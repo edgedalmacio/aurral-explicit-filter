@@ -185,6 +185,21 @@ test("Remove all takes only songs on the block list", async () => {
   assert.equal(await exists(blocked), false);
   assert.ok(await exists(explicit));
 });
+test("says what was found in songs on the block list, labelled or not", async () => {
+  await song("Loud", "A", { label: true, words: "fuck fuck sex" });
+  await song("Unlabelled", "A", { label: false, words: "fuck" });
+  await song("Clean", "A", { label: false, words: "la la" });
+  await song("Silent", "A", { label: true });
+  await plugin.actions.block(input({}, { payload: { artist: "A" } }));
+  await check();
+  const { sections } = await page("blocked/1");
+  assert.deepEqual(Object.fromEntries(sections[0].items.map((item) => [item.title, item.meta])), {
+    Loud: "Artist on your block list: 2 strong swear words, 1 sexual or drug word",
+    Unlabelled: "Artist on your block list: 1 strong swear word",
+    Clean: "Artist on your block list: no explicit words found",
+    Silent: "Artist on your block list: labelled explicit, no lyrics found",
+  });
+});
 test("checks songs already waiting to download, but not upgrades", async () => {
   labels.Bad = true; lyrics.Bad = EXPLICIT;
   jobs = [{ id: "w1", trackName: "Bad", artistName: "A" }, { id: "w2", trackName: "Bad", artistName: "A", upgradeForJobId: "x" }];
