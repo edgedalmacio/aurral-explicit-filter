@@ -1,5 +1,6 @@
 // Runs the plugin in a real, temporary Aurral using only Aurral's public API.
 //   node compat/run.mjs [image]     (needs Docker, or CONTAINER_ENGINE=podman)
+import http from "node:http";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -63,6 +64,17 @@ const filesLeft = () => engine("exec", NAME, "find", "/music", "-type", "f", "-n
 const findSong = async (title) =>
   (await subsonic("search3", { query: title })).searchResult3?.song?.find((song) => song.title === title);
 
+// Stands in for Deezer and LRCLIB, so the answers are always the same and nobody's service is used for tests.
+const swearing = Array(6).fill("fuck").join(" ");
+const services = http.createServer((req, res) => {
+  const url = new URL(req.url, "http://x");
+  const title = url.searchParams.get("track_name");
+  const artistName = url.searchParams.get("artist_name");
+  res.end(JSON.stringify(url.pathname === "/search" ? { data: [] } : artistName === "Rude Band" ? [{ trackName: title, artistName, plainLyrics: swearing }] : []));
+});
+await new Promise((done) => services.listen(Number(PORT) + 1000, "127.0.0.1", done));
+const SERVICES = `http://127.0.0.1:${Number(PORT) + 1000}`;
+
 let failed = false;
 try {
   // Everything stays inside the container, so nothing on this computer can be deleted.
@@ -73,6 +85,8 @@ try {
 
   engine("exec", NAME, "mkdir", "-p", `/config/plugins/${ID}`);
   for (const file of ["manifest.json", "index.js", "lib"]) engine("cp", `${repo}/${file}`, `${NAME}:/config/plugins/${ID}/`);
+  // Aurral doesn't pass environment variables on to plugins, so the addresses are changed in this copy.
+  engine("exec", NAME, "sed", "-i", `s#https://api.deezer.com#${SERVICES}#; s#https://lrclib.net#${SERVICES}#`, `/config/plugins/${ID}/lib/lookup.js`);
   for (const song of SONGS) {
     const file = fileOf(song);
     const folder = file.slice(0, file.lastIndexOf("/"));
@@ -99,23 +113,22 @@ try {
   const page = async (key = "home") => JSON.stringify(await call("GET", `/plugins/${ID}/page?key=${key}`));
   await until("the plugin to load", page);
   const jobs = async () => (await call("GET", "/playlists/jobs?status=pending")).map((job) => job.trackName);
-  const request = (trackName) => call("POST", "/library/downloads/track", { artistName: "Blocked Band", trackName });
+  const request = (trackName) => call("POST", "/library/downloads/track", { artistName: "Rude Band", trackName });
 
-  await action("block", { values: { artist: "Blocked Band" } });
   await request("First Song");
   await action("check");
   await until("the report", async () => (await page()).includes("Would be cancelled"), 20);
   assert.deepEqual(await jobs(), ["First Song"], "a download was cancelled while blocking is off");
   await until("the first check to end", async () => !(await page()).includes("Not yet"));
   await wait(1000);
-  console.log("ok  only reports a blocked download while blocking is off");
+  console.log("ok  only reports an explicit download while blocking is off");
 
   await call("PUT", `/plugins/${ID}`, { settings: { recycleFolder: "/music/#recycle", blockDownloads: true } });
   await request("Second Song");
   await action("check");
   await until("the download to be cancelled", async () => !(await jobs()).includes("Second Song"), 40);
   await until("the result", async () => (await page()).includes("Cancelled: "));
-  console.log("ok  cancels a blocked download once blocking is on");
+  console.log("ok  cancels an explicit download once blocking is on");
 
   const before = filesLeft();
   await until("the check", async () => (await page()).includes("Graphic Song"), 90);
@@ -131,22 +144,21 @@ try {
   assert.deepEqual(filesLeft(), before.filter((file) => !file.startsWith("/music/Journey/")));
   const recycled = engine("exec", NAME, "find", "/music/#recycle", "-name", "*.m4a", "-size", "+0").trim();
   assert.match(recycled, /^\/music\/#recycle\/\.aurral-explicit-filter\/[\d-]{10}\/Journey\/Escape\/01 - Graphic Song\.m4a$/);
-  assert.match(await page("lists"), /Graphic Song/);
   await subsonic("startScan", { fullScan: "true" });
   await wait(1000);
   await until("the scan to end", async () => !(await subsonic("getScanStatus")).scanStatus.scanning);
   assert.equal(await findSong(SONGS[0].title), undefined, "Aurral added the recycled song again");
   assert.ok(await findSong(SONGS[1].title), "the scan lost another song");
-  console.log("ok  Remove recycles one song, blocks it, and Aurral doesn't add it again");
+  console.log("ok  Remove recycles one song, and Aurral doesn't add it again");
 
-  const listForm = (await call("GET", `/plugins/${ID}/page?key=select/block/1`)).sections[0];
-  const ticked = listForm.fields.find((field) => field.label.includes("Graphic Song"));
-  await action("forgetSelected", { page: "select/block/1", values: Object.fromEntries(listForm.fields.map((field) => [field.key, field === ticked])) });
-  assert.doesNotMatch(await page("lists"), /Graphic Song/);
-  assert.match(await page("lists"), /Blocked Band/);
-  await action("clear", { page: "lists", payload: { list: "block" } });
-  assert.doesNotMatch(await page("lists"), /Blocked Band/);
-  console.log("ok  takes ticked entries off a list, and clears it");
+  for (const title of ["One", "Two"]) await action("allow", { payload: { artist: "Nice Band", title } });
+  const listForm = (await call("GET", `/plugins/${ID}/page?key=select/allowed/1`)).sections[0];
+  await action("forgetSelected", { page: "select/allowed/1", values: Object.fromEntries(listForm.fields.map((field) => [field.key, field.label.endsWith("One")])) });
+  assert.doesNotMatch(await page("allowed"), /"One"/);
+  assert.match(await page("allowed"), /"Two"/);
+  await action("clear", { page: "allowed" });
+  assert.match(await page("allowed"), /Nothing yet/);
+  console.log("ok  takes ticked entries off the allowed list, and clears it");
 } catch (error) {
   failed = true;
   console.error(`FAILED with ${IMAGE}:`, error.message);
