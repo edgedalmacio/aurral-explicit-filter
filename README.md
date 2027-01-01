@@ -1,8 +1,22 @@
 # Explicit Filter for Aurral
 
+[![Aurral latest](https://github.com/edgedalmacio/aurral-explicit-filter/actions/workflows/aurral-latest.yml/badge.svg)](https://github.com/edgedalmacio/aurral-explicit-filter/actions/workflows/aurral-latest.yml)
+[![Aurral nightly](https://github.com/edgedalmacio/aurral-explicit-filter/actions/workflows/aurral-nightly.yml/badge.svg)](https://github.com/edgedalmacio/aurral-explicit-filter/actions/workflows/aurral-nightly.yml)
+[![Release](https://img.shields.io/github/v/release/edgedalmacio/aurral-explicit-filter)](https://github.com/edgedalmacio/aurral-explicit-filter/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/edgedalmacio/aurral-explicit-filter/total)](https://github.com/edgedalmacio/aurral-explicit-filter/releases)
+
 Finds explicit songs in [Aurral](https://github.com/lklynet/aurral) by their label **and** their lyrics, lists the ones you already have, and can cancel new downloads.
 
 An explicit label alone doesn't say much: one swear word counts the same as graphic lyrics. This plugin also counts the words, so a song with one swear word can stay.
+
+**Removed songs are gone for good** unless you set a recycle folder. Nothing is cancelled or removed until you turn on blocking or press a **Remove** button.
+
+## Install
+
+1. In Aurral, open **Settings > Plugins > Install from link** and paste this repository's URL.
+2. Choose a **Recycle folder** if you want to be able to get songs back. Select **Test**.
+3. Turn the plugin on, leaving **Admin access** on. Open **Explicit Filter** and select **Check now**.
+4. When the list looks right, turn on **Block explicit downloads**.
 
 ## What counts as explicit
 
@@ -56,3 +70,11 @@ Only admins can see the page. Song titles and artists are sent to Deezer and LRC
 node --test
 node compat/run.mjs     # in a real, temporary Aurral. Needs Docker, or CONTAINER_ENGINE=podman
 ```
+
+To release, raise `version` in `manifest.json` and `package.json` and push to `main`. GitHub tests it and publishes the zip that Aurral installs.
+
+## Credits
+
+Labels come from [Deezer](https://www.deezer.com/) and lyrics from [LRCLIB](https://lrclib.net/), a free database run by volunteers. This is a separate project, not affiliated with Aurral, Deezer or LRCLIB.
+
+MIT license.

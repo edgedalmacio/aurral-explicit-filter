@@ -1,0 +1,34 @@
+# The steps that aurral-latest.yml and aurral-nightly.yml share: try the plugin in a real, temporary Aurral.
+name: Aurral compatibility
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - id: image
+        run: |
+          docker pull -q ${{ inputs.image }}
+          echo "id=$(docker image inspect -f '{{.Id}}' ${{ inputs.image }})" >> "$GITHUB_OUTPUT"
+      - name: Skip if this Aurral and this plugin already passed together
+        id: passed
+        uses: actions/cache@v6
+        with:
+          path: passed.txt
+          key: passed-${{ steps.image.outputs.id }}-${{ github.sha }}
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: node compat/run.mjs ${{ inputs.image }} && date > passed.txt
