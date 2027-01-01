@@ -4,9 +4,9 @@ import path from "node:path";
 import { artistKey, DAY, mainArtist, number, plural, sleep, songKey } from "./lib/common.js";
 import { removeLeftoverFolder } from "./lib/folders.js";
 import { aurral, BusyError, DEEZER_GAP, deezerLabel, findLyrics } from "./lib/lookup.js";
-import { buildPage } from "./lib/page.js";
+import { buildPage, progress } from "./lib/page.js";
 import { dropUnneededCopies, emptyRecycleFolder, openRecycleFolder, recycleCopy } from "./lib/recycle.js";
-import { changeState, onlyCheck, readJson, readState, saveSongs, writeJson } from "./lib/store.js";
+import { changeState, onlyCheck, onlyRemoval, readJson, readState, saveSongs, writeJson } from "./lib/store.js";
 import { readTags, songFiles } from "./lib/tags.js";
 import { countWords, describe, judge } from "./lib/words.js";
 
@@ -326,7 +326,7 @@ async function runCheck(input, budget) {
   if (recycle)
     await emptyRecycleFolder(recycle, now).catch((error) => console.warn(`Couldn't empty the recycle folder (${error.code ?? error.name})`));
 
-  return changeState(dataFolder, (state) => {
+  return changeState(dataFolder, async (state) => {
     state.found = [];
     let labelled = 0;
     for (const [file, { title, artist, album, size, label, words }] of Object.entries(files)) {
@@ -343,6 +343,9 @@ async function runCheck(input, budget) {
       const place = path.join(input.libraryFolder, path.relative(libraryFolder, file));
       if (result.verdict !== "fine") state.found.push({ id: idOf(place), path: place, title, artist, album, size, verdict: result.verdict, reason: result.reason, why });
     }
+    // Songs removed while this check ran.
+    const there = await Promise.all(state.found.map((song) => stat(song.path).then(() => true, (error) => error.code !== "ENOENT")));
+    state.found = state.found.filter((_, index) => there[index]);
     for (const [key, at] of Object.entries(state.fresh)) if (now - at > 60 * DAY) delete state.fresh[key];
     state.checkedAt = now;
     state.last = { files: Object.keys(files).length, failed, labelled, left: labels.left + lyrics.left, problem: labels.problem ?? lyrics.problem, waiting };
@@ -363,7 +366,7 @@ function readChoice(payload, values) {
     : { list: "allowArtists", other: "blockArtists", key: artistKey(artist), value: mainArtist(artist), label: `everything by ${mainArtist(artist)}` };
 }
 
-async function removeSongs(input, songs) {
+async function removeSongs(input, songs, showProgress = false) {
   const gone = new Set();
   let recycled = false;
   let problem = null;
@@ -382,6 +385,7 @@ async function removeSongs(input, songs) {
         if (!listed(state, title, artist)?.blocked) state.block[songKey(title, artist)] = { title, artist };
         delete state.allow[songKey(title, artist)];
         state.lists += 1;
+        if (showProgress) state.removing = { done: songs.filter((entry) => gone.has(entry.path)).length, total: songs.length, at: Date.now() };
       });
     } catch (error) {
       problem = error.message;
@@ -417,10 +421,22 @@ export default {
       return removeSongs(input, [song]);
     },
     async removeBlocked(input) {
-      const state = await readState(input.dataFolder);
-      const songs = state.found.filter((song) => listed(state, song.title, song.artist)?.blocked);
-      if (!songs.length) return { message: "No song in your Library is on the block list", refresh: "page" };
-      return removeSongs(input, songs);
+      const { dataFolder } = input;
+      const result = await onlyRemoval(dataFolder, async () => {
+        const state = await readState(dataFolder);
+        const songs = state.found.filter((song) => listed(state, song.title, song.artist)?.blocked);
+        if (!songs.length) return { message: "No song in your Library is on the block list", refresh: "page" };
+        await changeState(dataFolder, (current) => { current.removing = { done: 0, total: songs.length, at: Date.now() }; });
+        try {
+          return await removeSongs(input, songs, true);
+        } finally {
+          await changeState(dataFolder, (current) => { current.removing = null; });
+        }
+      });
+      return result ?? { message: "Already removing songs. Press Refresh to see how far it is", refresh: "page" };
+    },
+    async refresh({ dataFolder }) {
+      return { message: progress(await readState(dataFolder), Date.now()) ?? "Nothing is being removed", refresh: "page" };
     },
     async allow({ dataFolder, payload, values }) {
       const { list, other, key, value, label } = readChoice(payload, values);

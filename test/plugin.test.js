@@ -7,6 +7,7 @@ import { afterEach, beforeEach, test } from "node:test";
 
 process.env.EXPLICIT_FILTER_GAP = "0";
 const EXPLICIT = Array(6).fill("fuck").join(" ");
+let duringDelete = null;
 let root, library, dataFolder, bin, server, origin, plugin, tracks, labels, lyrics, jobs, cancelled, broken, cancelAnswer, asked, refused, busy;
 
 const flac = (tags) => {
@@ -67,7 +68,7 @@ beforeEach(async () => {
     const track = tracks.find((entry) => String(entry.libraryTrackId) === url.pathname.split("/")[4]);
     if (!track) return send(404, {});
     if (url.pathname.endsWith("/files")) return send(200, { paths: [track.file, ...(track.copies ?? [])] });
-    if (req.method === "DELETE") { for (const file of [track.file, ...(track.copies ?? [])]) await rm(file, { force: true }); tracks = tracks.filter((entry) => entry !== track); return send(200, {}); }
+    if (req.method === "DELETE") { await duringDelete?.(); for (const file of [track.file, ...(track.copies ?? [])]) await rm(file, { force: true }); tracks = tracks.filter((entry) => entry !== track); return send(200, {}); }
     send(404, {});
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -76,7 +77,7 @@ beforeEach(async () => {
   process.env.EXPLICIT_FILTER_LRCLIB = `${origin}/lrclib`;
   plugin ??= (await import("../index.js")).default;
 });
-afterEach(async () => { server.closeAllConnections(); await new Promise((done) => server.close(done)); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { duringDelete = null; server.closeAllConnections(); await new Promise((done) => server.close(done)); await rm(root, { recursive: true, force: true }); });
 
 test("sorts the Library by label and lyrics, and removes nothing", async () => {
   await song("Graphic", "A", { label: true, words: EXPLICIT });
@@ -200,6 +201,23 @@ test("Remove all handles songs that are on more than one album", async () => {
   assert.equal((await plugin.actions.removeBlocked(input({ recycleFolder: bin }))).message, "14 songs moved to the recycle folder");
   for (const file of files) assert.equal(await exists(file), false);
   assert.deepEqual((await state()).found, []);
+});
+test("Remove all shows how far it is, and runs once at a time", async () => {
+  for (const title of ["One", "Two", "Three", "Four"]) await song(title, "A", { label: false });
+  await plugin.actions.block(input({}, { payload: { artist: "A" } }));
+  await check();
+  const seen = [];
+  let second;
+  duringDelete = async () => {
+    const { header } = await page();
+    seen.push([header.detail, header.actions.some((action) => action.id === "removeBlocked")]);
+    second ??= await plugin.actions.removeBlocked(input({ recycleFolder: bin }));
+  };
+  assert.equal((await plugin.actions.removeBlocked(input({ recycleFolder: bin }))).message, "4 songs moved to the recycle folder");
+  assert.deepEqual(seen, [0, 1, 2, 3].map((done) => [`Removing songs: ${done} of 4 done (${done * 25}%)`, false]));
+  assert.match(second.message, /^Already removing/);
+  assert.equal((await page()).header.detail, undefined);
+  assert.equal((await plugin.actions.refresh(input())).message, "Nothing is being removed");
 });
 test("says what was found in songs on the block list, labelled or not", async () => {
   await song("Loud", "A", { label: true, words: "fuck fuck sex" });
