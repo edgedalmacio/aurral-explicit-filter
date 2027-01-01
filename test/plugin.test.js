@@ -193,6 +193,43 @@ test("Remove all takes exactly the songs on the explicit list", async () => {
   for (const file of gone) assert.equal(await exists(file), false);
   for (const file of kept) assert.ok(await exists(file));
 });
+test("clears one list, and its songs are judged by their lyrics again", async () => {
+  const quiet = await song("Quiet", "A", { label: false });
+  await song("Graphic", "B", { label: true, words: EXPLICIT });
+  await plugin.actions.block(input({}, { payload: { artist: "A", title: "Quiet" } }));
+  await plugin.actions.block(input({}, { payload: { artist: "B" } }));
+  await plugin.actions.allow(input({}, { payload: { artist: "C" } }));
+  await check();
+  const { actions } = (await page("lists")).header;
+  assert.deepEqual(actions.map(({ label }) => label), ["Clear block list (2)", "Clear allow list (1)"]);
+  assert.equal((await plugin.actions.clear(input({}, { payload: actions[0].payload }))).message, "Took 2 entries off your block list");
+  assert.deepEqual((await page("lists")).header.actions.map(({ label }) => label), ["Clear allow list (1)"]);
+  assert.equal((await page("explicit/1")).sections[0].items.some(({ title }) => title === "Quiet"), false);
+  await check();
+  assert.deepEqual(await found(), { Graphic: "explicit" });
+  await removeAll();
+  assert.ok(await exists(quiet));
+  await assert.rejects(plugin.actions.clear(input({}, { payload: { list: "found" } })));
+});
+test("removes only the ticked songs, and takes only ticked entries off a list", async () => {
+  const files = {};
+  for (const title of ["One", "Two", "Three"]) files[title] = await song(title, "A", { label: true, words: EXPLICIT });
+  await check();
+  const form = (await page("select/explicit/1")).sections[0];
+  const key = (title) => form.fields.find(({ label }) => label === `A: ${title}`).key;
+  const values = { [key("One")]: true, [key("Two")]: false, [key("Three")]: true };
+  await assert.rejects(plugin.actions.removeSelected(input({ recycleFolder: bin }, { values: { [key("Two")]: false } })), /Tick/);
+  assert.equal((await plugin.actions.removeSelected(input({ recycleFolder: bin }, { values }))).message, "2 songs moved to the recycle folder");
+  assert.deepEqual(await Promise.all(Object.values(files).map(exists)), [false, true, false]);
+
+  await plugin.actions.block(input({}, { payload: { artist: "B" } }));
+  await plugin.actions.allow(input({}, { payload: { artist: "C" } }));
+  const { fields } = (await page("select/block/1")).sections[0];
+  assert.deepEqual(fields.map(({ label }) => label), ["A: One", "A: Three", "Everything by B"]);
+  await plugin.actions.forgetSelected(input({}, { values: { [fields[0].key]: true, [fields[1].key]: false, [fields[2].key]: true } }));
+  const { block, blockArtists, allowArtists } = await state();
+  assert.deepEqual([Object.values(block).map(({ title }) => title), blockArtists, Object.values(allowArtists)], [["Three"], {}, ["C"]]);
+});
 test("an old page never removes songs it didn't show", async () => {
   const file = await song("One", "A", { label: true, words: EXPLICIT });
   await check();
@@ -381,10 +418,11 @@ test("pages fit Aurral's limits, and only admins see songs", async () => {
   await song("Silent", "", { label: true });
   await plugin.actions.block(input({}, { payload: { artist: "A", title: "Song 1" } }));
   await plugin.actions.check(input());
-  for (const key of ["home", "explicit", "artists", "unsure", "lists"]) {
+  for (const key of ["home", "explicit", "artists", "unsure", "lists", "select/explicit/1", "select/block/1", "select/allow/1"]) {
     const { header, sections } = await page(key);
     assert.ok(header.title && sections.length <= 12, key);
-    for (const { items = [] } of sections) {
+    for (const { items = [], fields = [] } of sections) {
+      assert.ok(fields.length <= 20 && fields.every((field) => field.label.length <= 60 && /^[a-zA-Z][\w-]{0,39}$/.test(field.key)), key);
       assert.ok(items.length <= 50, key);
       assert.equal(new Set(items.map((item) => item.id ?? item.label)).size, items.length);
       for (const item of items) { assert.ok((item.actions ?? []).length <= 3); for (const value of [item.title, item.detail, item.meta]) assert.notEqual(value, ""); }

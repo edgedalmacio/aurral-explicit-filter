@@ -125,6 +125,8 @@ try {
   console.log("ok  lists the explicit song from its saved lyrics, cancels waiting downloads, and removes nothing");
 
   const { sections } = await call("GET", `/plugins/${ID}/page?key=explicit`);
+  const songForm = (await call("GET", `/plugins/${ID}/page?key=select/explicit/1`)).sections[0];
+  assert.match(songForm.fields[0].label, /Graphic Song/);
   await action("remove", { payload: sections[0].items[0].actions[0].payload });
   assert.deepEqual(filesLeft(), before.filter((file) => !file.startsWith("/music/Journey/")));
   const recycled = engine("exec", NAME, "find", "/music/#recycle", "-name", "*.m4a", "-size", "+0").trim();
@@ -136,6 +138,15 @@ try {
   assert.equal(await findSong(SONGS[0].title), undefined, "Aurral added the recycled song again");
   assert.ok(await findSong(SONGS[1].title), "the scan lost another song");
   console.log("ok  Remove recycles one song, blocks it, and Aurral doesn't add it again");
+
+  const listForm = (await call("GET", `/plugins/${ID}/page?key=select/block/1`)).sections[0];
+  const ticked = listForm.fields.find((field) => field.label.includes("Graphic Song"));
+  await action("forgetSelected", { page: "select/block/1", values: Object.fromEntries(listForm.fields.map((field) => [field.key, field === ticked])) });
+  assert.doesNotMatch(await page("lists"), /Graphic Song/);
+  assert.match(await page("lists"), /Blocked Band/);
+  await action("clear", { page: "lists", payload: { list: "block" } });
+  assert.doesNotMatch(await page("lists"), /Blocked Band/);
+  console.log("ok  takes ticked entries off a list, and clears it");
 } catch (error) {
   failed = true;
   console.error(`FAILED with ${IMAGE}:`, error.message);

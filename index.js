@@ -4,7 +4,7 @@ import path from "node:path";
 import { artistKey, baseTitle, DAY, mainArtist, norm, number, plural, sameArtist, sleep, songKey } from "./lib/common.js";
 import { removeLeftoverFolder } from "./lib/folders.js";
 import { aurral, BusyError, DEEZER_GAP, deezerLabel, findLyrics } from "./lib/lookup.js";
-import { buildPage, groupSongs, progress } from "./lib/page.js";
+import { buildPage, groupSongs, listEntries, progress, songField } from "./lib/page.js";
 import { dropUnneededCopies, emptyRecycleFolder, openRecycleFolder, recycleCopy } from "./lib/recycle.js";
 import { changeState, onlyCheck, onlyRemoval, readJson, readState, saveSongs, writeJson } from "./lib/store.js";
 import { readTags, songFiles } from "./lib/tags.js";
@@ -342,7 +342,7 @@ async function runCheck(input, budget) {
       const why = facts.words || looked?.lyrics ? describe(facts) : null;
       // The path as Aurral knows it, which can go through a link.
       const place = path.join(input.libraryFolder, path.relative(libraryFolder, file));
-      if (result.verdict !== "fine") state.found.push({ id: idOf(place), path: place, title, artist, album, size, verdict: result.verdict, reason: result.reason, why });
+      if (result.verdict !== "fine") state.found.push({ id: idOf(place), path: place, title, artist, album, size, verdict: result.verdict, reason: result.reason, why, ...(own && { blocked: true }) });
     }
     // Songs removed while this check ran.
     const there = await Promise.all(state.found.map((song) => stat(song.path).then(() => true, (error) => error.code !== "ENOENT")));
@@ -358,6 +358,12 @@ async function runCheck(input, budget) {
 
 // ---------- Buttons ----------
 
+function ticked(values) {
+  const chosen = Object.entries(values ?? {}).filter(([, value]) => value === true).map(([field]) => field);
+  if (!chosen.length) throw new Error("Tick at least one first");
+  return chosen;
+}
+
 function readChoice(payload, values) {
   const artist = String(payload?.artist ?? values?.artist ?? "").trim();
   const title = String(payload?.title ?? values?.title ?? "").trim();
@@ -368,12 +374,12 @@ function readChoice(payload, values) {
 }
 
 /** Removes the songs the page listed, in the background. */
-async function removeListed(input, pick = () => true) {
-  const { dataFolder, payload } = input;
+async function removeListed(input, pick = () => true, expected = input.payload?.count) {
+  const { dataFolder } = input;
   const result = await onlyRemoval(dataFolder, async () => {
     const songs = groupSongs(await readState(dataFolder), listed).explicit.filter(pick);
     if (!songs.length) return { message: "Those songs are already gone", refresh: "page" };
-    if (payload?.count !== songs.length) throw new Error(`Nothing was removed, because the list has changed. It now has ${plural(songs.length, "song")}. Reload the page and try again`);
+    if (expected !== songs.length) throw new Error(`Nothing was removed, because the list has changed. It now has ${plural(songs.length, "song")}. Reload the page and try again`);
     await changeState(dataFolder, (state) => { state.removing = { done: 0, total: songs.length, at: Date.now() }; });
     try {
       return await removeSongs(input, songs, true);
@@ -444,6 +450,20 @@ export default {
       if (!artist) throw new Error("Choose an artist");
       return removeListed(input, (song) => artistKey(song.artist) === artist);
     },
+    async removeSelected(input) {
+      const chosen = new Set(ticked(input.values));
+      return removeListed(input, (song) => chosen.has(songField(song)), chosen.size);
+    },
+    async forgetSelected({ dataFolder, values }) {
+      const chosen = new Set(ticked(values));
+      const count = await changeState(dataFolder, (state) => {
+        const entries = ["block", "allow"].flatMap((list) => listEntries(state, list)).filter(({ field }) => chosen.has(field));
+        for (const { from, key } of entries) delete state[from][key];
+        state.lists += 1;
+        return entries.length;
+      });
+      return { message: `Took ${count} off the list`, refresh: "page" };
+    },
     async refresh({ dataFolder }) {
       return { message: progress(await readState(dataFolder), Date.now()) ?? "Nothing is being removed", refresh: "page" };
     },
@@ -456,6 +476,17 @@ export default {
       const { list, other, key, value, label } = readChoice(payload, values);
       await changeState(dataFolder, (state) => { state[other][key] = value; delete state[list][key]; state.lists += 1; });
       return { message: `Blocking ${label}. The next check finds the ones you have`, refresh: "page" };
+    },
+    async clear({ dataFolder, payload }) {
+      const list = payload?.list;
+      if (list !== "block" && list !== "allow") throw new Error("Choose a list");
+      const artists = `${list}Artists`;
+      const count = await changeState(dataFolder, (state) => {
+        const before = Object.keys(state[list]).length + Object.keys(state[artists]).length;
+        state[list] = {}; state[artists] = {}; state.lists += 1;
+        return before;
+      });
+      return { message: `Took ${count === 1 ? "1 entry" : `${count} entries`} off your ${list} list`, refresh: "page" };
     },
     async forget({ dataFolder, payload }) {
       const { list, other, key, label } = readChoice(payload);

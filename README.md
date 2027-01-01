@@ -31,10 +31,11 @@ The whole Library is checked once a day. Nothing you already have is removed unt
 Everything explicit is in one list: songs judged by their lyrics, and songs or artists you blocked yourself. Each one shows why it's there.
 
 - **Remove** or **Always allow** one song.
+- **Select several songs** has tick boxes, in groups of 20.
 - **Explicit songs by artist** removes or allows one artist's songs at a time.
 - **Remove all** removes the whole list. Press **Always allow** first on what you want to keep.
 
-Removed songs go on your block list, so they don't come back.
+Removed songs go on your block list, so they don't come back. **Your lists** shows what you block and allow, and can clear either list.
 
 Removing many songs runs in the background. Aurral's plugin pages don't update by themselves, so press **Refresh** to see how far it is.
 
